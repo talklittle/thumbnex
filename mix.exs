@@ -8,8 +8,7 @@ defmodule Thumbnex.Mixfile do
     [
       app: :thumbnex,
       version: @version,
-      elixir: "~> 1.12",
-      build_embedded: Mix.env() == :prod,
+      elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       compilers: [:rambo] ++ Mix.compilers(),
       deps: deps(),
