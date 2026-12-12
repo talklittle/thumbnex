@@ -28,7 +28,7 @@ defmodule Thumbnex.Mixfile do
   defp deps do
     [
       {:mogrify, "~> 0.9.0"},
-      {:ffmpex, "~> 0.11.0"},
+      {:ffmpex, "~> 0.12.0"},
       {:dialyxir, "~> 1.0", only: [:dev, :test], runtime: false},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
     ]
