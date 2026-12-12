@@ -50,9 +50,9 @@ defmodule Thumbnex.Mixfile do
   defp docs do
     [
       extras: [
-        "CHANGELOG.md": [],
-        "LICENSE.md": [],
-        "README.md": []
+        "CHANGELOG.md": [title: "Changelog"],
+        "LICENSE.md": [title: "License"],
+        "README.md": [title: "Overview"]
       ],
       main: "readme",
       source_url: @source_url,
