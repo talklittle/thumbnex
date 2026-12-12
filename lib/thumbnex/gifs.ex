@@ -8,7 +8,7 @@ defmodule Thumbnex.Gifs do
   """
   @spec duration(gif_path :: binary()) :: float()
   def duration(gif_path) do
-    {result, 0} = System.cmd(identify_path(), ~w(-format %T\\n #{gif_path}))
+    {result, 0} = System.cmd(identify_path(), ["-format", "%T\\n", gif_path])
 
     centiseconds =
       Enum.reduce(String.split(result), 0, fn x, acc ->

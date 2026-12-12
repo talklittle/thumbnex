@@ -43,6 +43,14 @@ defmodule ThumbnexTest do
     assert 1.0 == Thumbnex.Gifs.duration(@fixture_gif)
   end
 
+  test "animated gif duration when the path contains a space" do
+    gif_path = Path.join(System.tmp_dir(), "thumbnex test input.gif")
+    on_exit(fn -> File.rm(gif_path) end)
+    File.cp!(@fixture_gif, gif_path)
+
+    assert 1.0 == Thumbnex.Gifs.duration(gif_path)
+  end
+
   test "animated_gif_thumbnail/3 creates a GIF with 4 frames" do
     :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, @output_gif)
     assert %{frame_count: 4} = @output_gif |> Mogrify.open() |> Mogrify.verbose()
