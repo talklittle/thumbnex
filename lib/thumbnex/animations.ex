@@ -1,7 +1,18 @@
 defmodule Thumbnex.Animations do
+  @moduledoc """
+  Looks up the duration of media files.
+  """
+
   alias Thumbnex.Gifs
 
-  @spec duration(file_path :: binary()) :: {:ok, any()} | {:error, any()}
+  @doc """
+  Return the duration of the file in seconds.
+
+  Returns `{:ok, :no_duration}` for files without a duration, such as still images.
+  Errors are returned as `FFprobe` reports them, for example `{:error, :no_such_file}`
+  if the file does not exist, and `{:error, :invalid_file}` if it is not a media file.
+  """
+  @spec duration(file_path :: binary()) :: {:ok, float() | :no_duration} | FFprobe.error()
   def duration(input_path) do
     FFprobe.format(input_path)
     |> case do

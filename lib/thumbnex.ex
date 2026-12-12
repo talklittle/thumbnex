@@ -26,7 +26,7 @@ defmodule Thumbnex do
     By default picks a time near the beginning, based on video duration.
   """
   @spec create_thumbnail(binary, binary, Keyword.t()) ::
-          :ok | {:error, any()}
+          :ok | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
   def create_thumbnail(input_path, output_path, opts \\ []) do
     input_path = Path.expand(input_path)
     output_path = Path.expand(output_path)
@@ -69,7 +69,7 @@ defmodule Thumbnex do
   * `:optimize` - Add mogrify options to reduce output size. Default true.
   """
   @spec animated_gif_thumbnail(binary, binary, Keyword.t()) ::
-          :ok | {:error, {Collectable.t(), exit_status :: non_neg_integer}}
+          :ok | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
   def animated_gif_thumbnail(input_path, output_path, opts \\ []) do
     input_path = Path.expand(input_path)
     output_path = Path.expand(output_path)

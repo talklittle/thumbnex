@@ -1,4 +1,8 @@
 defmodule Thumbnex.ExtractFrame do
+  @moduledoc """
+  Extracts single frames or multi-frame GIFs from video and image files using FFmpeg.
+  """
+
   alias Thumbnex.Animations
 
   import FFmpex
@@ -18,10 +22,10 @@ defmodule Thumbnex.ExtractFrame do
   """
   @spec single_frame(
           file_path :: binary(),
-          time_offset_seconds :: non_neg_integer(),
+          time_offset_seconds :: number(),
           opts :: keyword()
         ) ::
-          {:ok, binary()} | {:error, {Collectable.t(), exit_status :: non_neg_integer}}
+          {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}}
   def single_frame(file_path, time_offset_seconds, opts \\ []) do
     output_ext = Keyword.get(opts, :output_ext, ".png")
     output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))
@@ -57,7 +61,7 @@ defmodule Thumbnex.ExtractFrame do
           fps :: non_neg_integer(),
           opts :: keyword()
         ) ::
-          {:ok, binary()} | {:error, {Collectable.t(), exit_status :: non_neg_integer}}
+          {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
   def multiple_frames(file_path, frame_count, fps, opts \\ []) do
     output_ext = Keyword.get(opts, :output_ext, ".gif")
     output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))

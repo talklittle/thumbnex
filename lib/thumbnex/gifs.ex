@@ -1,7 +1,12 @@
 defmodule Thumbnex.Gifs do
+  @moduledoc """
+  GIF helpers built on ImageMagick: duration lookup and output size optimization.
+  """
+
   @doc """
   Return the GIF duration in seconds.
   """
+  @spec duration(gif_path :: binary()) :: float()
   def duration(gif_path) do
     {result, 0} = System.cmd(identify_path(), ~w(-format %T\\n #{gif_path}))
 
@@ -13,6 +18,10 @@ defmodule Thumbnex.Gifs do
     centiseconds / 100
   end
 
+  @doc """
+  Add ImageMagick options that reduce the size of an animated GIF.
+  """
+  @spec optimize_mogrify_image(Mogrify.Image.t()) :: Mogrify.Image.t()
   def optimize_mogrify_image(image) do
     image
     |> Mogrify.custom("fuzz", "10%")
