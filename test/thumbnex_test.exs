@@ -85,6 +85,16 @@ defmodule ThumbnexTest do
     assert duration_1 == duration_2
   end
 
+  test "animated_gif_thumbnail/3 of an image without a duration creates a single-frame GIF" do
+    png_path = Path.join(System.tmp_dir(), "thumbnex-test-input.png")
+    on_exit(fn -> File.rm(png_path) end)
+    @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: png_path)
+    assert {:ok, :no_duration} = Thumbnex.Animations.duration(png_path)
+
+    :ok = Thumbnex.animated_gif_thumbnail(png_path, @output_gif)
+    assert %{frame_count: 1} = @output_gif |> Mogrify.open() |> Mogrify.verbose()
+  end
+
   test "optimized GIF has smaller filesize than unoptimized" do
     :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, @output_gif, optimize: true)
     %{size: optimized} = File.stat!(@output_gif)

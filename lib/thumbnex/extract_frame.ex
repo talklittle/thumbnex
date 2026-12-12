@@ -69,18 +69,12 @@ defmodule Thumbnex.ExtractFrame do
     Animations.duration(file_path)
     |> case do
       {:ok, original_duration} ->
-        # use setpts filter to prevent output FPS from influencing which input frames are chosen
-        secs_per_frame = original_duration / frame_count
-        setpts_string = "setpts=PTS/#{secs_per_frame}/#{fps}"
-        fps_string = "fps=#{fps}"
-        vf_value = "#{setpts_string},#{fps_string}"
-
         command =
           new_command()
           |> add_input_file(file_path)
           |> add_output_file(output_path)
           |> add_file_option(option_vframes(frame_count))
-          |> add_file_option(option_vf(vf_value))
+          |> add_frame_spacing(original_duration, frame_count, fps)
 
         execute(command)
         |> case do
@@ -92,6 +86,15 @@ defmodule Thumbnex.ExtractFrame do
         res
     end
   end
+
+  # A still image has no duration to spread the frames over, so it is left as a single frame.
+  defp add_frame_spacing(command, duration, frame_count, fps) when is_number(duration) and duration > 0 do
+    # use setpts filter to prevent output FPS from influencing which input frames are chosen
+    secs_per_frame = duration / frame_count
+    add_file_option(command, option_vf("setpts=PTS/#{secs_per_frame}/#{fps},fps=#{fps}"))
+  end
+
+  defp add_frame_spacing(command, _no_duration, _frame_count, _fps), do: command
 
   defp temporary_file(ext) do
     random = :rand.uniform(999_999_999_999)
