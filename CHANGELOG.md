@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.6.0 (2026-12-13)
+
+* Fixed `Thumbnex.animated_gif_thumbnail/3` crashing on images that have no duration, such as PNG files. Output a single-frame GIF instead.
+* Fixed `Thumbnex.Gifs.duration/1` crashing when the path contains spaces.
+* Fixed `Thumbnex.create_thumbnail/3` and `Thumbnex.animated_gif_thumbnail/3` returning an error after writing the thumbnail when the temporary frame file could not be removed.
+* Bump ffmpex dependency to 0.12.0.
+* Require Elixir 1.15.
+
 ### 0.5.1 (2024-06-30)
 
 * Bump ffmpex dependency to 0.11.0.
