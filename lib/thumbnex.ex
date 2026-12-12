@@ -49,6 +49,7 @@ defmodule Thumbnex do
       |> Mogrify.save(path: output_path)
 
       File.rm(single_frame_path)
+      :ok
     else
       {:error, _reason} = error ->
         error
@@ -94,6 +95,7 @@ defmodule Thumbnex do
         |> Mogrify.save(path: output_path)
 
         File.rm(multi_frame_path)
+        :ok
 
       res ->
         res
