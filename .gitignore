@@ -25,9 +25,9 @@ thumbnex-*.tar
 # Temporary files, for example, from tests.
 /tmp/
 
-# LSP for elixir 
+# LSP for elixir
 .elixir_ls
 
-# Dializer files
+# Dialyzer files
 /priv/plts/*.plt
 /priv/plts/*.plt.hash
