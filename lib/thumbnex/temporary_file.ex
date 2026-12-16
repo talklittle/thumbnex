@@ -11,10 +11,10 @@ defmodule Thumbnex.TemporaryFile do
   end
 
   @doc """
-  Call `fun` once with a path that FFmpeg and ImageMagick read as a single file.
+  Call `fun` with `path`, or with a temporary symlink to it when a `%d` in `path` stops FFmpeg from reading the file.
 
-  They read `%d` in a path as an image sequence pattern. When that stops an existing file from being read,
-  `fun` gets a temporary symlink to the file instead, and the link is removed afterwards.
+  FFmpeg and ImageMagick take `%d` in a path as the pattern of a numbered image sequence. A path that FFmpeg
+  can read as a sequence goes to `fun` unchanged. The symlink is removed after `fun` returns or raises.
   """
   @spec with_literal_path(path :: binary(), fun :: (binary() -> result)) :: result when result: term()
   def with_literal_path(path, fun) do

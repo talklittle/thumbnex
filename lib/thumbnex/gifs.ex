@@ -28,7 +28,7 @@ defmodule Thumbnex.Gifs do
     |> Mogrify.custom("layers", "Optimize")
   end
 
-  # ImageMagick reads an argument that starts with "-" or "+" as an option, so prefix them with "./"
+  # Prefix with "./" so ImageMagick reads a path that starts with "-" or "+" as a file, not an option
   defp path_argument("-" <> _ = path), do: "./" <> path
   defp path_argument("+" <> _ = path), do: "./" <> path
   defp path_argument(path), do: path

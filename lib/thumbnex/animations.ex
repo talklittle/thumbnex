@@ -9,7 +9,7 @@ defmodule Thumbnex.Animations do
   @doc """
   Return the duration of the file in seconds.
 
-  Returns `{:ok, :no_duration}` for files without a duration, such as still images.
+  Returns `{:ok, :no_duration}` for files without a duration, such as PNG images.
   Errors are returned as `FFprobe` reports them, for example `{:error, :no_such_file}`
   if the file does not exist, and `{:error, :invalid_file}` if it is not a media file.
   """
