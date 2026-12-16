@@ -122,6 +122,22 @@ defmodule ThumbnexTest do
     test "returns a duration for a gif" do
       assert {:ok, 1.0} == Thumbnex.Animations.duration(@fixture_gif)
     end
+
+    test "probes a path that starts with a dash as a file" do
+      in_temporary_dir(fn ->
+        File.cp!(@fixture_video, "-dash.mp4")
+
+        assert Thumbnex.Animations.duration("-dash.mp4") == Thumbnex.Animations.duration(@fixture_video)
+      end)
+    end
+
+    test "does not read a path that starts with a dash as an ffprobe option" do
+      in_temporary_dir(fn ->
+        assert {:error, :no_such_file} == Thumbnex.Animations.duration("-version")
+        assert {:error, :no_such_file} == Thumbnex.Animations.duration("-report")
+        assert File.ls!() == []
+      end)
+    end
   end
 
   describe "Thumbnex.ExtractFrame.single_frame/3" do
@@ -132,5 +148,19 @@ defmodule ThumbnexTest do
                  output_path: @output_file
                )
     end
+
+    test "writes to an output path that starts with a dash" do
+      in_temporary_dir(fn ->
+        assert {:ok, "-out.jpg"} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: "-out.jpg")
+        assert File.ls!() == ["-out.jpg"]
+      end)
+    end
+  end
+
+  defp in_temporary_dir(fun) do
+    dir = Path.join(System.tmp_dir!(), "thumbnex-test-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    File.cd!(dir, fun)
   end
 end
