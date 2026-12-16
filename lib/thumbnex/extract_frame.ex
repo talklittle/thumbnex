@@ -62,7 +62,7 @@ defmodule Thumbnex.ExtractFrame do
           opts :: keyword()
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
-  def multiple_frames(file_path, frame_count, fps, opts \\ []) do
+  def multiple_frames(file_path, frame_count, fps, opts \\ []) when is_number(frame_count) and is_number(fps) do
     output_ext = Keyword.get(opts, :output_ext, ".gif")
     output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))
 

@@ -186,6 +186,22 @@ defmodule ThumbnexTest do
     end
   end
 
+  describe "Thumbnex.ExtractFrame.multiple_frames/4" do
+    test "raises for an fps that is not a number" do
+      in_temporary_dir(fn ->
+        args = [@fixture_video, 4, "1", [output_path: "out.gif"]]
+        assert_raise FunctionClauseError, fn -> apply(Thumbnex.ExtractFrame, :multiple_frames, args) end
+      end)
+    end
+
+    test "raises for a frame_count that is not a number" do
+      in_temporary_dir(fn ->
+        args = [@fixture_image, "4", 1, [output_path: "out.gif"]]
+        assert_raise FunctionClauseError, fn -> apply(Thumbnex.ExtractFrame, :multiple_frames, args) end
+      end)
+    end
+  end
+
   defp in_temporary_dir(fun) do
     dir = Path.join(System.tmp_dir!(), "thumbnex-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
