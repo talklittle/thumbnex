@@ -30,18 +30,11 @@ defmodule Thumbnex.ExtractFrame do
     output_ext = Keyword.get(opts, :output_ext, ".png")
     output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))
 
-    command =
-      new_command()
-      |> add_input_file(file_path)
-      |> add_output_file(output_path)
+    run(file_path, output_path, fn command ->
+      command
       |> add_file_option(option_ss(time_offset_seconds))
       |> add_file_option(option_vframes(1))
-
-    execute(command)
-    |> case do
-      {:ok, _} -> {:ok, output_path}
-      res -> res
-    end
+    end)
   end
 
   @doc """
@@ -69,21 +62,28 @@ defmodule Thumbnex.ExtractFrame do
     Animations.duration(file_path)
     |> case do
       {:ok, original_duration} ->
-        command =
-          new_command()
-          |> add_input_file(file_path)
-          |> add_output_file(output_path)
+        run(file_path, output_path, fn command ->
+          command
           |> add_file_option(option_vframes(frame_count))
           |> add_frame_spacing(original_duration, frame_count, fps)
-
-        execute(command)
-        |> case do
-          {:ok, _} -> {:ok, output_path}
-          res -> res
-        end
+        end)
 
       res ->
         res
+    end
+  end
+
+  defp run(file_path, output_path, add_options) do
+    command =
+      new_command()
+      |> add_global_option(option_abort_on("empty_output"))
+      |> add_input_file(file_path)
+      |> add_output_file(output_path)
+      |> add_options.()
+
+    case execute(command) do
+      {:ok, _} -> {:ok, output_path}
+      res -> res
     end
   end
 

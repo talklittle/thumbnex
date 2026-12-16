@@ -186,6 +186,30 @@ defmodule ThumbnexTest do
     end
   end
 
+  describe "a time offset past the end of the video" do
+    for ext <- [".png", ".jpg"] do
+      test "single_frame/3 returns an error for #{ext} output" do
+        in_temporary_dir(fn ->
+          assert {:error, {output, status}} =
+                   Thumbnex.ExtractFrame.single_frame(@fixture_video, 1000, output_path: "out#{unquote(ext)}")
+
+          assert is_binary(output)
+          assert is_integer(status)
+        end)
+      end
+
+      test "create_thumbnail/3 returns an error for #{ext} output" do
+        in_temporary_dir(fn ->
+          assert {:error, {output, status}} =
+                   Thumbnex.create_thumbnail(@fixture_video, "out#{unquote(ext)}", time_offset: 1000)
+
+          assert is_binary(output)
+          assert is_integer(status)
+        end)
+      end
+    end
+  end
+
   describe "Thumbnex.ExtractFrame.multiple_frames/4" do
     test "raises for an fps that is not a number" do
       in_temporary_dir(fn ->
