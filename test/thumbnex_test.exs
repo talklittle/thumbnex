@@ -249,6 +249,22 @@ defmodule ThumbnexTest do
     end)
   end
 
+  describe "a failed extraction" do
+    test "removes the temporary file" do
+      in_empty_tmpdir(fn tmpdir ->
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1)
+        assert File.ls!(tmpdir) == []
+      end)
+    end
+
+    test "keeps the file at the caller's output path" do
+      in_temporary_dir(fn ->
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.gif")
+        assert File.exists?("out.gif")
+      end)
+    end
+  end
+
   defp write_png(path) do
     @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: path)
     Path.expand(path)
@@ -259,5 +275,19 @@ defmodule ThumbnexTest do
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
     File.cd!(dir, fun)
+  end
+
+  defp in_empty_tmpdir(fun) do
+    tmpdir = Path.join(System.tmp_dir!(), "thumbnex-test-tmpdir-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(tmpdir)
+    original = System.get_env("TMPDIR")
+
+    on_exit(fn ->
+      if original, do: System.put_env("TMPDIR", original), else: System.delete_env("TMPDIR")
+      File.rm_rf!(tmpdir)
+    end)
+
+    System.put_env("TMPDIR", tmpdir)
+    fun.(tmpdir)
   end
 end

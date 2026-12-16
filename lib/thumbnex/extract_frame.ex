@@ -27,10 +27,9 @@ defmodule Thumbnex.ExtractFrame do
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}}
   def single_frame(file_path, time_offset_seconds, opts \\ []) do
-    output_ext = Keyword.get(opts, :output_ext, ".png")
-    output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))
+    output = output(opts, ".png")
 
-    run(file_path, output_path, fn command ->
+    run(file_path, output, fn command ->
       command
       |> add_file_option(option_ss(time_offset_seconds))
       |> add_file_option(option_vframes(1))
@@ -56,13 +55,12 @@ defmodule Thumbnex.ExtractFrame do
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
   def multiple_frames(file_path, frame_count, fps, opts \\ []) when is_number(frame_count) and is_number(fps) do
-    output_ext = Keyword.get(opts, :output_ext, ".gif")
-    output_path = Keyword.get(opts, :output_path, temporary_file(output_ext))
+    output = output(opts, ".gif")
 
     Animations.duration(file_path)
     |> case do
       {:ok, original_duration} ->
-        run(file_path, output_path, fn command ->
+        run(file_path, output, fn command ->
           command
           |> add_file_option(option_vframes(frame_count))
           |> add_frame_spacing(original_duration, frame_count, fps)
@@ -73,7 +71,14 @@ defmodule Thumbnex.ExtractFrame do
     end
   end
 
-  defp run(file_path, output_path, add_options) do
+  defp output(opts, default_ext) do
+    case Keyword.fetch(opts, :output_path) do
+      {:ok, output_path} -> {output_path, :keep_on_error}
+      :error -> {temporary_file(Keyword.get(opts, :output_ext, default_ext)), :remove_on_error}
+    end
+  end
+
+  defp run(file_path, {output_path, on_error}, add_options) do
     command =
       new_command()
       |> add_global_option(option_abort_on("empty_output"))
@@ -82,8 +87,12 @@ defmodule Thumbnex.ExtractFrame do
       |> add_options.()
 
     case execute(command) do
-      {:ok, _} -> {:ok, output_path}
-      res -> res
+      {:ok, _} ->
+        {:ok, output_path}
+
+      error ->
+        if on_error == :remove_on_error, do: File.rm(output_path)
+        error
     end
   end
 
