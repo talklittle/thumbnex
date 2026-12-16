@@ -166,6 +166,18 @@ defmodule ThumbnexTest do
                )
     end
 
+    test "names temporary files independently of the :rand seed" do
+      paths =
+        for _ <- 1..2 do
+          :rand.seed(:exsss, {1, 2, 3})
+          assert {:ok, path} = Thumbnex.ExtractFrame.single_frame(@fixture_image, 0, output_ext: ".jpg")
+          on_exit(fn -> File.rm(path) end)
+          path
+        end
+
+      assert length(Enum.uniq(paths)) == 2
+    end
+
     test "writes to an output path that starts with a dash" do
       in_temporary_dir(fn ->
         assert {:ok, "-out.jpg"} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: "-out.jpg")

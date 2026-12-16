@@ -97,7 +97,7 @@ defmodule Thumbnex.ExtractFrame do
   defp add_frame_spacing(command, _no_duration, _frame_count, _fps), do: command
 
   defp temporary_file(ext) do
-    random = :rand.uniform(999_999_999_999)
+    random = :crypto.strong_rand_bytes(16) |> :binary.decode_unsigned()
     Path.join(System.tmp_dir(), "thumbnex-#{random}#{ext}")
   end
 end
