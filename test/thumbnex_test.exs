@@ -305,6 +305,53 @@ defmodule ThumbnexTest do
     end
   end
 
+  describe "an image with a sequence pattern in its path" do
+    for {name, path} <- [
+          {"%d in the file name", "cat-%d.jpg"},
+          {"%03d in the file name", "cat-%03d.png"},
+          {"%d in the directory name", "dir-%d/cat.jpg"}
+        ] do
+      test "with #{name} is read as a single file" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.mkdir_p!(Path.dirname(path))
+          File.cp!(@fixture_image, path)
+
+          in_empty_tmpdir(fn tmpdir ->
+            assert {:ok, _} = duration = Thumbnex.Animations.duration(path)
+            assert duration == Thumbnex.Animations.duration(@fixture_image)
+            assert :ok = Thumbnex.create_thumbnail(path, "out.jpg")
+            assert :ok = Thumbnex.animated_gif_thumbnail(path, "out.gif")
+            assert File.exists?("out.jpg")
+            assert File.exists?("out.gif")
+            assert File.ls!(tmpdir) == []
+          end)
+        end)
+      end
+    end
+
+    test "that matches several files is read as an image sequence" do
+      in_temporary_dir(fn ->
+        for n <- 0..2, do: write_png("frame-#{n}.png")
+
+        in_empty_tmpdir(fn tmpdir ->
+          assert :ok = Thumbnex.create_thumbnail("frame-%d.png", "out.jpg")
+          assert :ok = Thumbnex.animated_gif_thumbnail("frame-%d.png", "out.gif")
+          assert File.exists?("out.jpg")
+          assert File.exists?("out.gif")
+          assert File.ls!(tmpdir) == []
+        end)
+      end)
+    end
+
+    test "that matches no file is not found" do
+      in_temporary_dir(fn ->
+        assert {:error, :no_such_file} = Thumbnex.Animations.duration("missing-%d.jpg")
+        assert {:error, :no_such_file} = Thumbnex.create_thumbnail("missing-%d.jpg", "out.jpg")
+      end)
+    end
+  end
+
   defp write_png(path) do
     @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: path)
     Path.expand(path)

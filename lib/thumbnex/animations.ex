@@ -4,6 +4,7 @@ defmodule Thumbnex.Animations do
   """
 
   alias Thumbnex.Gifs
+  alias Thumbnex.TemporaryFile
 
   @doc """
   Return the duration of the file in seconds.
@@ -14,6 +15,10 @@ defmodule Thumbnex.Animations do
   """
   @spec duration(file_path :: binary()) :: {:ok, float() | :no_duration} | FFprobe.error()
   def duration(input_path) do
+    TemporaryFile.with_literal_path(input_path, &probe_duration/1)
+  end
+
+  defp probe_duration(input_path) do
     FFprobe.format(input_path)
     |> case do
       {:ok, ffprobe_format} ->

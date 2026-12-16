@@ -4,6 +4,7 @@ defmodule Thumbnex.ExtractFrame do
   """
 
   alias Thumbnex.Animations
+  alias Thumbnex.TemporaryFile
 
   import FFmpex
   use FFmpex.Options
@@ -74,19 +75,22 @@ defmodule Thumbnex.ExtractFrame do
   defp output(opts, default_ext) do
     case Keyword.fetch(opts, :output_path) do
       {:ok, output_path} -> {output_path, :keep_on_error}
-      :error -> {temporary_file(Keyword.get(opts, :output_ext, default_ext)), :remove_on_error}
+      :error -> {TemporaryFile.path(Keyword.get(opts, :output_ext, default_ext)), :remove_on_error}
     end
   end
 
   defp run(file_path, {output_path, on_error}, add_options) do
-    command =
-      new_command()
-      |> add_global_option(option_abort_on("empty_output"))
-      |> add_input_file(file_path)
-      |> add_output_file(output_path)
-      |> add_options.()
+    result =
+      TemporaryFile.with_literal_path(file_path, fn input_path ->
+        new_command()
+        |> add_global_option(option_abort_on("empty_output"))
+        |> add_input_file(input_path)
+        |> add_output_file(output_path)
+        |> add_options.()
+        |> execute()
+      end)
 
-    case execute(command) do
+    case result do
       {:ok, _} ->
         {:ok, output_path}
 
@@ -105,9 +109,4 @@ defmodule Thumbnex.ExtractFrame do
   end
 
   defp add_frame_spacing(command, _no_duration, _frame_count, _fps), do: command
-
-  defp temporary_file(ext) do
-    random = :crypto.strong_rand_bytes(16) |> :binary.decode_unsigned()
-    Path.join(System.tmp_dir(), "thumbnex-#{random}#{ext}")
-  end
 end
