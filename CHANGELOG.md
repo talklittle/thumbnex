@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### 0.6.2 (2026-12-16)
+
+* Fixed `Thumbnex.Gifs.duration/1` to handle a path that starts with `-` or `+`.
+* Fixed `Thumbnex.create_thumbnail/3` crashing when `:time_offset` is past the end of the video. Return an error instead.
+* Fixed `Thumbnex.ExtractFrame.single_frame/3` returning `:ok` without writing a file when the time offset is past the end of the video. Return an error instead.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` and `Thumbnex.ExtractFrame.multiple_frames/4` crashing when `frame_count` is 0. Return an error instead.
+* Fixed `Thumbnex.create_thumbnail/3` and `Thumbnex.animated_gif_thumbnail/3` crashing when ImageMagick cannot save the thumbnail. Return an error instead.
+* Fixed temporary files being left behind when extracting a frame or saving a thumbnail fails.
+* Fixed images with `%d` in their path being rejected as invalid.
+* Changed `Thumbnex.ExtractFrame.multiple_frames/4` to raise FunctionClauseError for a `frame_count` or `fps` that is not a number.
+* Temporary file names are less likely to collide.
+* Bump ffmpex dependency to 0.12.1.
+
 ### 0.6.1 (2026-12-15)
 
 * Allow mogrify 0.10.0, while still supporting mogrify 0.9.x.

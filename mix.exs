@@ -2,7 +2,7 @@ defmodule Thumbnex.Mixfile do
   use Mix.Project
 
   @source_url "https://github.com/talklittle/thumbnex"
-  @version "0.6.1"
+  @version "0.6.2"
 
   def project do
     [
