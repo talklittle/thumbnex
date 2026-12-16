@@ -41,15 +41,11 @@ defmodule Thumbnex do
          {:ok, frame_time} <- {:ok, number_opt(opts, :time_offset, frame_time(duration))},
          {:ok, single_frame_path} <-
            ExtractFrame.single_frame(input_path, frame_time, output_ext: ".#{format}") do
-      single_frame_path
-      |> Mogrify.open()
-      |> Mogrify.verbose()
-      |> resize_if_different(desired_width, desired_height)
-      |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
-      |> Mogrify.save(path: output_path)
-
-      File.rm(single_frame_path)
-      :ok
+      save_and_remove(single_frame_path, output_path, fn image ->
+        image
+        |> resize_if_different(desired_width, desired_height)
+        |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
+      end)
     else
       {:error, _reason} = error ->
         error
@@ -86,20 +82,34 @@ defmodule Thumbnex do
     ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif")
     |> case do
       {:ok, multi_frame_path} ->
-        multi_frame_path
-        |> Mogrify.open()
-        |> Mogrify.verbose()
-        |> resize_if_different(desired_width, desired_height)
-        |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
-        |> optimize_mogrify_image(optimize)
-        |> Mogrify.save(path: output_path)
-
-        File.rm(multi_frame_path)
-        :ok
+        save_and_remove(multi_frame_path, output_path, fn image ->
+          image
+          |> resize_if_different(desired_width, desired_height)
+          |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
+          |> optimize_mogrify_image(optimize)
+        end)
 
       res ->
         res
     end
+  end
+
+  defp save_and_remove(frame_path, output_path, transform) do
+    frame_path
+    |> Mogrify.open()
+    |> Mogrify.verbose()
+    |> transform.()
+    |> Mogrify.save(path: output_path)
+
+    :ok
+  rescue
+    error in MatchError ->
+      case error.term do
+        {output, status} when is_binary(output) and is_integer(status) -> {:error, {output, status}}
+        _ -> reraise error, __STACKTRACE__
+      end
+  after
+    File.rm(frame_path)
   end
 
   defp image_format_from_path(path) do

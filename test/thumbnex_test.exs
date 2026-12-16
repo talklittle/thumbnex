@@ -265,6 +265,46 @@ defmodule ThumbnexTest do
     end
   end
 
+  describe "a thumbnail that cannot be saved" do
+    test "create_thumbnail/3 returns an error and removes the temporary file when the output is a directory" do
+      in_temporary_dir(fn ->
+        File.mkdir!("out.jpg")
+
+        in_empty_tmpdir(fn tmpdir ->
+          assert {:error, {output, status}} = Thumbnex.create_thumbnail(@fixture_video, "out.jpg")
+          assert is_binary(output)
+          assert status > 0
+          assert File.ls!(tmpdir) == []
+        end)
+      end)
+    end
+
+    test "animated_gif_thumbnail/3 returns an error and removes the temporary file when the output is a directory" do
+      in_temporary_dir(fn ->
+        File.mkdir!("out.gif")
+
+        in_empty_tmpdir(fn tmpdir ->
+          assert {:error, {output, status}} = Thumbnex.animated_gif_thumbnail(@fixture_video, "out.gif")
+          assert is_binary(output)
+          assert status > 0
+          assert File.ls!(tmpdir) == []
+        end)
+      end)
+    end
+
+    test "other failures are raised and the temporary file is removed" do
+      in_temporary_dir(fn ->
+        File.write!("file", "")
+
+        in_empty_tmpdir(fn tmpdir ->
+          assert_raise File.Error, fn -> Thumbnex.create_thumbnail(@fixture_video, "file/out.jpg") end
+          assert_raise File.Error, fn -> Thumbnex.animated_gif_thumbnail(@fixture_video, "file/out.gif") end
+          assert File.ls!(tmpdir) == []
+        end)
+      end)
+    end
+  end
+
   defp write_png(path) do
     @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: path)
     Path.expand(path)
