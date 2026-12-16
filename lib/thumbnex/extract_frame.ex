@@ -87,8 +87,9 @@ defmodule Thumbnex.ExtractFrame do
     end
   end
 
-  # A still image has no duration to spread the frames over, so it is left as a single frame.
-  defp add_frame_spacing(command, duration, frame_count, fps) when is_number(duration) and duration > 0 do
+  # Guard against still image (no duration) and frame count 0 (divide by zero)
+  defp add_frame_spacing(command, duration, frame_count, fps)
+       when is_number(duration) and duration > 0 and frame_count != 0 do
     # use setpts filter to prevent output FPS from influencing which input frames are chosen
     secs_per_frame = duration / frame_count
     add_file_option(command, option_vf("setpts=PTS/#{secs_per_frame}/#{fps},fps=#{fps}"))

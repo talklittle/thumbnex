@@ -211,6 +211,19 @@ defmodule ThumbnexTest do
   end
 
   describe "Thumbnex.ExtractFrame.multiple_frames/4" do
+    for frame_count <- [0, 0.0] do
+      test "returns an error for frame_count: #{frame_count}" do
+        in_temporary_dir(fn ->
+          png_path = write_png("in.png")
+
+          for {input, output} <- [{@fixture_video, "video.gif"}, {png_path, "png.gif"}] do
+            assert {:error, {_, _}} =
+                     Thumbnex.ExtractFrame.multiple_frames(input, unquote(frame_count), 1, output_path: output)
+          end
+        end)
+      end
+    end
+
     test "raises for an fps that is not a number" do
       in_temporary_dir(fn ->
         args = [@fixture_video, 4, "1", [output_path: "out.gif"]]
@@ -224,6 +237,21 @@ defmodule ThumbnexTest do
         assert_raise FunctionClauseError, fn -> apply(Thumbnex.ExtractFrame, :multiple_frames, args) end
       end)
     end
+  end
+
+  test "animated_gif_thumbnail/3 returns an error for frame_count: 0" do
+    in_temporary_dir(fn ->
+      png_path = write_png("in.png")
+
+      for input <- [@fixture_video, png_path] do
+        assert {:error, {_, _}} = Thumbnex.animated_gif_thumbnail(input, "out.gif", frame_count: 0)
+      end
+    end)
+  end
+
+  defp write_png(path) do
+    @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: path)
+    Path.expand(path)
   end
 
   defp in_temporary_dir(fun) do
