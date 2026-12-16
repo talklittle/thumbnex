@@ -51,6 +51,23 @@ defmodule ThumbnexTest do
     assert 1.0 == Thumbnex.Gifs.duration(gif_path)
   end
 
+  for {sign, word} <- [{"-", "dash"}, {"+", "plus"}] do
+    test "animated gif duration when the path starts with a #{word}" do
+      in_temporary_dir(fn ->
+        gif_path = unquote(sign) <> "negate"
+        File.cp!(@fixture_gif, gif_path)
+
+        assert 1.0 == Thumbnex.Gifs.duration(gif_path)
+      end)
+    end
+
+    test "animated gif duration does not read a path that starts with a #{word} as an option" do
+      in_temporary_dir(fn ->
+        assert_raise MatchError, fn -> Thumbnex.Gifs.duration(unquote(sign) <> "negate") end
+      end)
+    end
+  end
+
   test "animated_gif_thumbnail/3 creates a GIF with 4 frames" do
     :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, @output_gif)
     assert %{frame_count: 4} = @output_gif |> Mogrify.open() |> Mogrify.verbose()

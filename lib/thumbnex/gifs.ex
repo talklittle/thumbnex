@@ -8,7 +8,7 @@ defmodule Thumbnex.Gifs do
   """
   @spec duration(gif_path :: binary()) :: float()
   def duration(gif_path) do
-    {result, 0} = System.cmd(identify_path(), ["-format", "%T\\n", gif_path])
+    {result, 0} = System.cmd(identify_path(), ["-format", "%T\\n", path_argument(gif_path)])
 
     centiseconds =
       Enum.reduce(String.split(result), 0, fn x, acc ->
@@ -27,6 +27,11 @@ defmodule Thumbnex.Gifs do
     |> Mogrify.custom("fuzz", "10%")
     |> Mogrify.custom("layers", "Optimize")
   end
+
+  # ImageMagick reads an argument that starts with "-" or "+" as an option, so prefix them with "./"
+  defp path_argument("-" <> _ = path), do: "./" <> path
+  defp path_argument("+" <> _ = path), do: "./" <> path
+  defp path_argument(path), do: path
 
   defp identify_path do
     Application.get_env(:thumbnex, :identify_path, "identify")
