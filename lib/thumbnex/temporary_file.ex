@@ -44,4 +44,16 @@ defmodule Thumbnex.TemporaryFile do
       fun.(path)
     end
   end
+
+  @doc """
+  Return whether FFmpeg takes the input path `path` as the pattern of a numbered image sequence.
+
+  Such a path contains exactly one `%d` or `%03d`, and every other `%` in the path belongs to a `%%`. FFmpeg reads
+  any other path, such as `my%20dog%20big.jpg`, as the name of a single file.
+  """
+  @spec sequence_pattern?(path :: binary()) :: boolean()
+  def sequence_pattern?(path) do
+    conversions = ~r/%\d*(.?)/s |> Regex.scan(path, capture: :all_but_first) |> List.flatten()
+    Enum.reject(conversions, &(&1 == "%")) == ["d"]
+  end
 end

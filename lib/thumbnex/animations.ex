@@ -9,7 +9,7 @@ defmodule Thumbnex.Animations do
   @doc """
   Return the duration of the file in seconds.
 
-  Returns `{:ok, :no_duration}` for files without a duration, such as PNG images.
+  Returns `{:ok, :no_duration}` for files without a duration, such as PNG and JPEG images.
   Errors are returned as `FFprobe` reports them, for example `{:error, :no_such_file}`
   if the file does not exist, and `{:error, :invalid_file}` if it is not a media file.
   """
@@ -22,22 +22,24 @@ defmodule Thumbnex.Animations do
     FFprobe.format(input_path)
     |> case do
       {:ok, ffprobe_format} ->
-        case FFprobe.duration(ffprobe_format) do
-          :no_duration ->
-            {:ok, format_names} = FFprobe.format_names(ffprobe_format)
+        {:ok, format_names} = FFprobe.format_names(ffprobe_format)
+        duration = FFprobe.duration(ffprobe_format)
 
-            if "gif" in format_names do
-              {:ok, Gifs.duration(input_path)}
-            else
-              {:ok, :no_duration}
-            end
-
-          duration ->
-            {:ok, duration}
+        cond do
+          still_image?(format_names, input_path) -> {:ok, :no_duration}
+          duration == :no_duration and "gif" in format_names -> {:ok, Gifs.duration(input_path)}
+          true -> {:ok, duration}
         end
 
       res ->
         res
     end
+  end
+
+  # A still image such as a JPEG has no duration, although ffprobe reads the image as a sequence of one frame and
+  # reports 1/25 second
+  defp still_image?(format_names, input_path) do
+    "image2" in format_names and not TemporaryFile.sequence_pattern?(input_path) and
+      File.regular?(TemporaryFile.local_path(input_path))
   end
 end

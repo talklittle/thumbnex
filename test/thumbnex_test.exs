@@ -120,6 +120,11 @@ defmodule ThumbnexTest do
     assert %{frame_count: 1} = @output_gif |> Mogrify.open() |> Mogrify.verbose()
   end
 
+  test "animated_gif_thumbnail/3 of a JPEG creates a single-frame GIF" do
+    :ok = Thumbnex.animated_gif_thumbnail(@fixture_image, @output_gif)
+    assert %{frame_count: 1} = @output_gif |> Mogrify.open() |> Mogrify.verbose()
+  end
+
   test "optimized GIF has smaller filesize than unoptimized" do
     :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, @output_gif, optimize: true)
     %{size: optimized} = File.stat!(@output_gif)
@@ -138,6 +143,42 @@ defmodule ThumbnexTest do
   describe "Thumbnex.Animations.duration/1" do
     test "returns a duration for a gif" do
       assert {:ok, 1.0} == Thumbnex.Animations.duration(@fixture_gif)
+    end
+
+    test "returns :no_duration for a JPEG" do
+      assert {:ok, :no_duration} == Thumbnex.Animations.duration(@fixture_image)
+    end
+
+    test "returns :no_duration for a JPEG given as a \"file:\" path" do
+      assert {:ok, :no_duration} == Thumbnex.Animations.duration("file:" <> @fixture_image)
+    end
+
+    for name <- ["cat-%d.jpg", "my%20dog%20big.jpg", "my%20dog%20den.jpg", "100%%d.jpg"] do
+      test "returns :no_duration for a JPEG named #{name}" do
+        in_temporary_dir(fn ->
+          File.cp!(@fixture_image, unquote(name))
+
+          assert {:ok, :no_duration} == Thumbnex.Animations.duration(unquote(name))
+        end)
+      end
+    end
+
+    test "returns a duration for an image sequence" do
+      in_temporary_dir(fn ->
+        for n <- 0..2, do: write_png("frame-#{n}.png")
+
+        assert {:ok, 0.12} == Thumbnex.Animations.duration("frame-%d.png")
+      end)
+    end
+
+    test "returns a duration for an image sequence when a file has the pattern as its name" do
+      in_temporary_dir(fn ->
+        for n <- 0..2, do: write_png("frame-#{n}.png")
+        # Copy the file, because Mogrify would expand the name "frame-%d.png" and write "frame-0.png"
+        File.cp!("frame-0.png", "frame-%d.png")
+
+        assert {:ok, 0.12} == Thumbnex.Animations.duration("frame-%d.png")
+      end)
     end
 
     test "probes a path that starts with a dash as a file" do
@@ -432,6 +473,17 @@ defmodule ThumbnexTest do
   end
 
   describe "Thumbnex.ExtractFrame.multiple_frames/4" do
+    test "writes a single-frame GIF for a JPEG given as a \"file:\" path" do
+      in_temporary_dir(fn ->
+        File.cp!(@fixture_image, "cat.jpg")
+
+        assert {:ok, "out.gif"} =
+                 Thumbnex.ExtractFrame.multiple_frames("file:cat.jpg", 4, 1, output_path: "out.gif")
+
+        assert %{format: "gif", frame_count: 1} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
     for frame_count <- [0, 0.0] do
       test "returns an error for frame_count: #{frame_count}" do
         in_temporary_dir(fn ->
