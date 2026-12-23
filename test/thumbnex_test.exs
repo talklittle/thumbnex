@@ -305,6 +305,20 @@ defmodule ThumbnexTest do
       end)
     end
 
+    for path <- ["a:b.png", "12:30.png"] do
+      test "is overwritten by single_frame/3 with overwrite: true for #{path}, which has a colon" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.write!(path, "old")
+          opts = [output_path: path, overwrite: true]
+
+          assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 3, opts)
+          assert File.ls!() == [path]
+          assert image_format(path) == "png"
+        end)
+      end
+    end
+
     test "is kept when the output path is a file URL" do
       in_temporary_dir(fn ->
         File.write!("out.gif", "old")
@@ -419,6 +433,36 @@ defmodule ThumbnexTest do
 
         assert image_format("frame-1.png") == "png"
       end)
+    end
+
+    test "gives its name to the segment that FFmpeg writes beside a playlist" do
+      in_temporary_dir(fn ->
+        assert {:ok, "out.m3u8"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.m3u8")
+
+        files = File.ls!()
+        assert "out0.ts" in files
+        assert Enum.reject(files, &String.starts_with?(&1, "out")) == []
+
+        playlist = File.read!("out.m3u8")
+        assert playlist =~ "out0.ts"
+        refute playlist =~ "file:"
+      end)
+    end
+
+    for overwrite <- [false, true] do
+      test "gives no prefix to the segments of a playlist named \".m3u8\", with overwrite: #{overwrite}" do
+        in_temporary_dir(fn ->
+          if unquote(overwrite), do: File.write!(".m3u8", "old")
+          opts = [output_path: ".m3u8", overwrite: unquote(overwrite)]
+
+          assert {:ok, ".m3u8"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+          assert Enum.sort(File.ls!()) == [".m3u8", "0.ts", "1.ts"]
+
+          segments = ".m3u8" |> File.read!() |> String.split("\n", trim: true) |> Enum.reject(&(&1 =~ ~r/^#/))
+          assert segments == ["0.ts", "1.ts"]
+        end)
+      end
     end
 
     for {fixture, input} <- [{"cat_2frame.gif", "in.gif"}, {"cat.jpg", "in.jpg"}, {"cat_fade_in.mp4", "in.mp4"}],
@@ -667,6 +711,15 @@ defmodule ThumbnexTest do
           end
         end)
       end
+    end
+
+    test "writes numbered files for a pattern with a colon in the name" do
+      in_temporary_dir(fn ->
+        assert {:ok, "12:30-%d.png"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: "12:30-%d.png")
+
+        assert Enum.sort(File.ls!()) == ["12:30-1.png", "12:30-2.png", "12:30-3.png"]
+      end)
     end
 
     test "raises for an fps that is not a number" do

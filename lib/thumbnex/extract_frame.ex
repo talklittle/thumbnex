@@ -126,9 +126,12 @@ defmodule Thumbnex.ExtractFrame do
         {:error, {"the output path already exists: #{output_path} (pass overwrite: true to replace it)", 1}}
 
       true ->
-        with {:ok, _} <- execute_command(file_path, output_path, overwrite?, add_options), do: {:ok, output_path}
+        with {:ok, _} <- execute_command(file_path, in_place_path(output_path), overwrite?, add_options),
+             do: {:ok, output_path}
     end
   end
+
+  defp playlist?(output_path), do: String.downcase(extension(output_path)) == ".m3u8"
 
   # FFmpeg numbers files only if the extension is in @numbered_extensions and every "%" in the path belongs to a
   # "%d", "%03d" or "%%". For ".webp", also require that the path has only one number pattern, because FFmpeg writes a
@@ -139,6 +142,18 @@ defmodule Thumbnex.ExtractFrame do
 
     "d" in conversions and Enum.all?(conversions, &(&1 in ["d", "%"])) and ext in @numbered_extensions and
       (ext != ".webp" or TemporaryFile.sequence_pattern?(output_path))
+  end
+
+  # Require two characters before the colon, so that a Windows drive such as "C:" is not a URL
+  defp url?("file:" <> _), do: false
+  defp url?(path), do: path =~ ~r/^[a-z][a-z0-9+.-]+:/i
+
+  # Prefix "file:" so that FFmpeg reads "a:b.png" as a file name, not as a path for the protocol "a". Leave a playlist
+  # path unchanged, because FFmpeg would copy the prefix into the segment names that the playlist lists.
+  defp in_place_path(output_path) do
+    if url?(output_path) or playlist?(output_path),
+      do: output_path,
+      else: "file:" <> TemporaryFile.local_path(output_path)
   end
 
   # Prepend "x" because Path.extname/1 returns "" for a name such as ".gif", from which FFmpeg takes the format
