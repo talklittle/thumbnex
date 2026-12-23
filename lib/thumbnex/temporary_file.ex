@@ -2,16 +2,16 @@ defmodule Thumbnex.TemporaryFile do
   @moduledoc false
 
   @doc """
-  Return a new, unused path in the temporary directory.
+  Return a new, unused path in `directory`, which defaults to the temporary directory.
   """
-  @spec path(ext :: binary()) :: binary()
-  def path(ext) do
+  @spec path(ext :: binary(), directory :: binary()) :: binary()
+  def path(ext, directory \\ System.tmp_dir()) do
     random = :crypto.strong_rand_bytes(16) |> :binary.decode_unsigned()
-    Path.join(System.tmp_dir(), "thumbnex-#{random}#{ext}")
+    Path.join(directory, "thumbnex-#{random}#{ext}")
   end
 
   @doc """
-  Remove the file at `path`, which must come from `path/1`, and the files that FFmpeg named after that file, such as
+  Remove the file at `path`, which must come from `path/2`, and the files that FFmpeg named after that file, such as
   the segments of a playlist.
   """
   @spec remove_all(path :: binary()) :: :ok

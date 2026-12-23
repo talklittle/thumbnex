@@ -398,6 +398,14 @@ defmodule ThumbnexTest do
       end)
     end
 
+    test "is created by multiple_frames/4 for a name that is only an extension" do
+      in_temporary_dir(fn ->
+        assert {:ok, ".gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: ".gif")
+        assert File.ls!() == [".gif"]
+        assert %{format: "gif", frame_count: 4} = "./.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
     test "is written through with overwrite: true when it is a symlink without a target" do
       in_temporary_dir(fn ->
         File.ln_s!("target.gif", "link.gif")
@@ -424,6 +432,17 @@ defmodule ThumbnexTest do
       end
     end
 
+    test "is kept when another call is writing to it" do
+      in_temporary_dir(fn ->
+        extract = fn _ -> Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.gif") end
+        results = 1..4 |> Task.async_stream(extract, max_concurrency: 4) |> Enum.map(fn {:ok, result} -> result end)
+
+        assert {[{:ok, "out.gif"}], errors} = Enum.split_with(results, &match?({:ok, _}, &1))
+        assert Enum.all?(errors, fn {:error, {message, 1}} -> message =~ "already exists" end)
+        assert %{format: "gif", frame_count: 4} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
     test "is overwritten by multiple_frames/4 for a numbered file" do
       in_temporary_dir(fn ->
         File.write!("frame-1.png", "old")
@@ -432,6 +451,16 @@ defmodule ThumbnexTest do
                  Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: "frame-%d.png")
 
         assert image_format("frame-1.png") == "png"
+      end)
+    end
+
+    test "is not numbered by multiple_frames/4 for a GIF with %d in its name" do
+      in_temporary_dir(fn ->
+        assert {:ok, "clip-%d.gif"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "clip-%d.gif")
+
+        assert File.ls!() == ["clip-%d.gif"]
+        assert "GIF89a" <> _ = File.read!("clip-%d.gif")
       end)
     end
 
@@ -463,6 +492,29 @@ defmodule ThumbnexTest do
           assert segments == ["0.ts", "1.ts"]
         end)
       end
+    end
+
+    for path <- ["out.Y", "out.y"] do
+      test "gives its name to the U and V planes that FFmpeg writes beside #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+
+          assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: path)
+          assert Enum.sort(File.ls!()) == Enum.sort([path, "out.U", "out.V"])
+        end)
+      end
+    end
+
+    test "writes a DASH manifest and its segments under their own names" do
+      in_temporary_dir(fn ->
+        assert {:ok, "out.mpd"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.mpd")
+
+        files = File.ls!()
+        assert "out.mpd" in files
+        assert "init-stream0.m4s" in files
+        refute Enum.any?(files, &String.starts_with?(&1, "thumbnex-"))
+      end)
     end
 
     for {fixture, input} <- [{"cat_2frame.gif", "in.gif"}, {"cat.jpg", "in.jpg"}, {"cat_fade_in.mp4", "in.mp4"}],
@@ -713,6 +765,17 @@ defmodule ThumbnexTest do
       end
     end
 
+    test "numbers the file for a WebP pattern" do
+      in_temporary_dir(fn ->
+        assert {:ok, "frame-%d.webp"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: "frame-%d.webp")
+
+        files = File.ls!()
+        assert "frame-1.webp" in files
+        refute "frame-%d.webp" in files
+      end)
+    end
+
     test "writes numbered files for a pattern with a colon in the name" do
       in_temporary_dir(fn ->
         assert {:ok, "12:30-%d.png"} =
@@ -748,6 +811,18 @@ defmodule ThumbnexTest do
   end
 
   describe "a failed extraction" do
+    for path <- ["clip-%d.gif", "clip-%d.mp4", "dir-%d/out.gif"] do
+      test "leaves no file at #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.mkdir_p!(Path.dirname(path))
+
+          assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: path)
+          assert File.ls!(Path.dirname(path)) == []
+        end)
+      end
+    end
+
     test "removes the temporary file" do
       in_empty_tmpdir(fn tmpdir ->
         assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1)
@@ -762,10 +837,45 @@ defmodule ThumbnexTest do
       end)
     end
 
-    test "keeps the file at the caller's output path" do
+    test "removes the file it created at the caller's output path, so that a retry can write there" do
       in_temporary_dir(fn ->
         assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.gif")
-        assert File.exists?("out.gif")
+        refute File.exists?("out.gif")
+
+        assert {:ok, "out.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.gif")
+        assert %{format: "gif", frame_count: 4} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
+    test "removes the playlist it created at the caller's output path, so that a retry can write there" do
+      in_temporary_dir(fn ->
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.m3u8")
+        refute File.exists?("out.m3u8")
+
+        assert {:ok, "out.m3u8"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.m3u8")
+        assert File.read!("out.m3u8") =~ "out1.ts"
+      end)
+    end
+
+    test "removes the .Y image it created at the caller's output path, so that a retry can write there" do
+      replace_ffmpeg(~S("$ffmpeg" "$@"; exit 1))
+
+      in_temporary_dir(fn ->
+        assert {:error, {_, 1}} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: "out.Y")
+        assert Enum.sort(File.ls!()) == ["out.U", "out.V"]
+
+        Application.delete_env(:ffmpex, :ffmpeg_path)
+        assert {:ok, "out.Y"} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: "out.Y")
+        assert Enum.sort(File.ls!()) == ["out.U", "out.V", "out.Y"]
+      end)
+    end
+
+    test "removes the file it created for a file URL" do
+      in_temporary_dir(fn ->
+        assert {:error, {_, _}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "file:new.gif")
+
+        assert File.ls!() == []
       end)
     end
 
@@ -786,6 +896,52 @@ defmodule ThumbnexTest do
 
         assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, opts)
         assert File.read_link!("link.gif") == "target.gif"
+      end)
+    end
+
+    test "leaves no file at the caller's output path when it raises" do
+      in_temporary_dir(fn ->
+        assert_raise Protocol.UndefinedError, fn ->
+          Thumbnex.ExtractFrame.single_frame(@fixture_video, {:not, :a_number}, output_path: "out.png")
+        end
+
+        assert File.ls!() == []
+      end)
+    end
+  end
+
+  describe "an output path that another call writes to during the extraction" do
+    setup do
+      # The script stands in for the other call: the script writes the output file and then runs FFmpeg
+      replace_ffmpeg(~S(printf other > out.gif; exec "$ffmpeg" "$@"))
+    end
+
+    test "is kept when the extraction fails" do
+      in_temporary_dir(fn ->
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.gif")
+        assert File.ls!() == ["out.gif"]
+        assert File.read!("out.gif") == "other"
+      end)
+    end
+
+    test "is kept when the extraction succeeds" do
+      in_temporary_dir(fn ->
+        assert {:error, {message, 1}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.gif")
+
+        assert message =~ "already exists"
+        assert File.ls!() == ["out.gif"]
+        assert File.read!("out.gif") == "other"
+      end)
+    end
+
+    test "is replaced with overwrite: true when the extraction succeeds" do
+      in_temporary_dir(fn ->
+        opts = [output_path: "out.gif", overwrite: true]
+
+        assert {:ok, "out.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+        assert File.ls!() == ["out.gif"]
+        assert %{format: "gif", frame_count: 4} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
       end)
     end
   end
@@ -981,6 +1137,19 @@ defmodule ThumbnexTest do
   defp write_png(path) do
     @fixture_image |> Mogrify.open() |> Mogrify.format("png") |> Mogrify.save(path: path)
     Path.expand(path)
+  end
+
+  # Run the shell script `script`, where "$ffmpeg" is the path of FFmpeg, in place of FFmpeg until the test ends
+  defp replace_ffmpeg(script) do
+    wrapper = Path.join(System.tmp_dir!(), "thumbnex-test-ffmpeg-#{System.unique_integer([:positive])}")
+    File.write!(wrapper, "#!/bin/sh\nffmpeg='#{System.find_executable("ffmpeg")}'\n#{script}\n")
+    File.chmod!(wrapper, 0o755)
+    Application.put_env(:ffmpex, :ffmpeg_path, wrapper)
+
+    on_exit(fn ->
+      Application.delete_env(:ffmpex, :ffmpeg_path)
+      File.rm(wrapper)
+    end)
   end
 
   defp in_temporary_dir(fun) do

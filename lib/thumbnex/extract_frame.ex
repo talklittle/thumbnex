@@ -115,6 +115,10 @@ defmodule Thumbnex.ExtractFrame do
   defp extract(file_path, output_path, overwrite?, add_options) do
     local_output = TemporaryFile.local_path(output_path)
 
+    # Use the directory of local_output, so that the temporary file can be renamed there, and the extension of
+    # output_path, so that FFmpeg picks the format that the caller named
+    temporary_path = TemporaryFile.path(extension(output_path), Path.dirname(local_output))
+
     # Check for the input file and for an existing file here, because FFmpeg skips both of its own checks for some
     # image files
     cond do
@@ -123,15 +127,31 @@ defmodule Thumbnex.ExtractFrame do
 
       # Ignore a file whose name is the pattern itself, such as "frame-%d.png", because FFmpeg never writes to that file
       not overwrite? and not numbered_output?(output_path) and match?({:ok, _}, File.lstat(local_output)) ->
-        {:error, {"the output path already exists: #{output_path} (pass overwrite: true to replace it)", 1}}
+        already_exists_error(output_path)
+
+      # Write in place when FFmpeg would number temporary_path, as for "dir-%d/my%20big.png", where only the
+      # "%20b" in the file name stops FFmpeg from numbering the output path
+      new_file?(output_path, local_output) and not numbered_output?(temporary_path) ->
+        extract_to_new_file(file_path, output_path, local_output, temporary_path, overwrite?, add_options)
 
       true ->
-        with {:ok, _} <- execute_command(file_path, in_place_path(output_path), overwrite?, add_options),
-             do: {:ok, output_path}
+        extract_in_place(file_path, output_path, local_output, overwrite?, add_options)
     end
   end
 
+  # Exclude a URL and a numbered output such as "frame-%d.png", because FFmpeg chooses which files to write for them.
+  # Exclude a playlist such as "out.m3u8" and a raw image such as "out.Y", because FFmpeg names the segment files after
+  # the playlist, and the files "out.U" and "out.V" after "out.Y".
+  defp new_file?(output_path, local_output) do
+    not url?(output_path) and not numbered_output?(output_path) and not playlist?(output_path) and
+      not planar?(output_path) and missing?(local_output)
+  end
+
+  defp missing?(path), do: File.lstat(path) == {:error, :enoent}
+
   defp playlist?(output_path), do: String.downcase(extension(output_path)) == ".m3u8"
+
+  defp planar?(output_path), do: String.downcase(extension(output_path)) == ".y"
 
   # FFmpeg numbers files only if the extension is in @numbered_extensions and every "%" in the path belongs to a
   # "%d", "%03d" or "%%". For ".webp", also require that the path has only one number pattern, because FFmpeg writes a
@@ -148,6 +168,25 @@ defmodule Thumbnex.ExtractFrame do
   defp url?("file:" <> _), do: false
   defp url?(path), do: path =~ ~r/^[a-z][a-z0-9+.-]+:/i
 
+  defp already_exists_error(output_path) do
+    {:error, {"the output path already exists: #{output_path} (pass overwrite: true to replace it)", 1}}
+  end
+
+  defp extract_in_place(file_path, output_path, local_output, overwrite?, add_options) do
+    new? = missing?(local_output)
+
+    case execute_command(file_path, in_place_path(output_path), overwrite?, add_options) do
+      {:ok, _} ->
+        {:ok, output_path}
+
+      error ->
+        # Delete only the file at the output path, because a file with a name that FFmpeg derives from that path, such
+        # as a playlist segment, may have existed before the call
+        if new?, do: File.rm(local_output)
+        error
+    end
+  end
+
   # Prefix "file:" so that FFmpeg reads "a:b.png" as a file name, not as a path for the protocol "a". Leave a playlist
   # path unchanged, because FFmpeg would copy the prefix into the segment names that the playlist lists.
   defp in_place_path(output_path) do
@@ -156,10 +195,44 @@ defmodule Thumbnex.ExtractFrame do
       else: "file:" <> TemporaryFile.local_path(output_path)
   end
 
+  # FFmpeg writes a temporary file, which is renamed to the output path only after FFmpeg has succeeded
+  defp extract_to_new_file(file_path, output_path, local_output, temporary_path, overwrite?, add_options) do
+    try do
+      # Prefix "file:" so that FFmpeg reads a colon in a directory name as part of the path, not as the end of a
+      # protocol name
+      with {:ok, _} <- execute_command(file_path, "file:" <> temporary_path, false, add_options) do
+        case move(temporary_path, local_output, overwrite?) do
+          :ok -> {:ok, output_path}
+          {:error, :eexist} -> already_exists_error(output_path)
+          {:error, reason} -> {:error, {"could not write #{output_path}: #{:file.format_error(reason)}", 1}}
+        end
+      end
+    after
+      File.rm(temporary_path)
+    end
+  end
+
   # Prepend "x" because Path.extname/1 returns "" for a name such as ".gif", from which FFmpeg takes the format
   defp extension(output_path) do
     name = output_path |> TemporaryFile.local_path() |> Path.basename()
     Path.extname("x" <> name)
+  end
+
+  defp move(temporary_path, path, true = _overwrite?), do: File.rename(temporary_path, path)
+
+  # Create `path` exclusively before the rename, because a rename alone would replace a file that another call
+  # wrote to `path`
+  defp move(temporary_path, path, false = _overwrite?) do
+    with :ok <- File.write(path, "", [:exclusive]) do
+      case File.rename(temporary_path, path) do
+        :ok ->
+          :ok
+
+        error ->
+          File.rm(path)
+          error
+      end
+    end
   end
 
   # Also true when one path is a symlink or hard link to the file at the other path
