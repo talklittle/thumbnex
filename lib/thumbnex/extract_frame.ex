@@ -106,7 +106,7 @@ defmodule Thumbnex.ExtractFrame do
         temporary_path = opts |> Keyword.get(:output_ext, default_ext) |> TemporaryFile.path()
 
         with {:error, _} = error <- extract(file_path, temporary_path, overwrite?, add_options) do
-          File.rm(temporary_path)
+          TemporaryFile.remove_all(temporary_path)
           error
         end
     end

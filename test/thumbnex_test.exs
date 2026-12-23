@@ -755,6 +755,13 @@ defmodule ThumbnexTest do
       end)
     end
 
+    test "removes the temporary playlist and its segments" do
+      in_empty_tmpdir(fn tmpdir ->
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_ext: ".m3u8")
+        assert File.ls!(tmpdir) == []
+      end)
+    end
+
     test "keeps the file at the caller's output path" do
       in_temporary_dir(fn ->
         assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.gif")

@@ -11,6 +11,22 @@ defmodule Thumbnex.TemporaryFile do
   end
 
   @doc """
+  Remove the file at `path`, which must come from `path/1`, and the files that FFmpeg named after that file, such as
+  the segments of a playlist.
+  """
+  @spec remove_all(path :: binary()) :: :ok
+  def remove_all(path) do
+    directory = Path.dirname(path)
+    prefix = path |> Path.basename() |> Path.rootname()
+
+    with {:ok, names} <- File.ls(directory) do
+      for name <- names, String.starts_with?(name, prefix), do: File.rm(Path.join(directory, name))
+    end
+
+    :ok
+  end
+
+  @doc """
   Return `path` without a leading "file:", because FFmpeg reads and writes the file "out.gif" for the path
   "file:out.gif".
   """
