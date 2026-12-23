@@ -39,12 +39,12 @@ defmodule Thumbnex do
     desired_width = number_opt(opts, :width, nil)
     desired_height = number_opt(opts, :height, nil)
 
-    with :ok <- TemporaryFile.check_single_file(output_path),
+    with :ok <- check_output_path(output_path),
          {:ok, duration} <- Animations.duration(input_path),
          {:ok, frame_time} <- {:ok, number_opt(opts, :time_offset, frame_time(duration))},
          {:ok, single_frame_path} <-
            ExtractFrame.single_frame(input_path, frame_time, output_ext: ".#{format}") do
-      save_and_remove(single_frame_path, output_path, fn image ->
+      save_and_remove(single_frame_path, output_path, format, fn image ->
         image
         |> resize_if_different(desired_width, desired_height)
         |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
@@ -84,10 +84,10 @@ defmodule Thumbnex do
     fps = number_opt(opts, :fps, 1)
     optimize = Keyword.get(opts, :optimize, true)
 
-    with :ok <- TemporaryFile.check_single_file(output_path),
+    with :ok <- check_output_path(output_path),
          {:ok, multi_frame_path} <-
            ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif") do
-      save_and_remove(multi_frame_path, output_path, fn image ->
+      save_and_remove(multi_frame_path, output_path, image_format_from_path(output_path, "gif"), fn image ->
         image
         |> resize_if_different(desired_width, desired_height)
         |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
@@ -96,14 +96,29 @@ defmodule Thumbnex do
     end
   end
 
-  defp save_and_remove(frame_path, output_path, transform) do
-    frame_path
-    |> Mogrify.open()
-    |> Mogrify.verbose()
-    |> transform.()
-    |> Mogrify.save(path: output_path)
+  # Reject only a pattern that every ImageMagick version replaces with a number, such as "%d" or "%03o"
+  defp check_output_path(output_path) do
+    # Replace each "%%" so that the "%d" in "100%%d.png" does not count as a pattern
+    case Regex.run(~r/%(?:0\d*)?[dox]/, String.replace(output_path, "%%", "/")) do
+      nil -> :ok
+      [pattern] -> TemporaryFile.number_pattern_error(output_path, pattern)
+    end
+  end
 
-    :ok
+  defp save_and_remove(frame_path, output_path, format, transform) do
+    image =
+      frame_path
+      |> Mogrify.open()
+      |> Mogrify.verbose()
+      |> transform.()
+
+    # Keep a "%" away from ImageMagick, because ImageMagick 7 would write "my%20dog.png" under another name
+    if format == image_format_from_path(output_path) and not String.contains?(output_path, "%") do
+      Mogrify.save(image, path: output_path)
+      :ok
+    else
+      save_through_copy(image, output_path, format)
+    end
   rescue
     error in MatchError ->
       case error.term do
@@ -114,9 +129,31 @@ defmodule Thumbnex do
     File.rm(frame_path)
   end
 
-  defp image_format_from_path(path) do
+  # Save to a temporary file with extension matching the desired format, and copy that file to the
+  # output path, because ImageMagick determines the format from the file extension.
+  defp save_through_copy(image, output_path, format) do
+    # Use a new directory, because ImageMagick writes several numbered files if the format holds one image per file
+    directory = TemporaryFile.path("")
+    temporary_path = Path.join(directory, "thumbnail.#{format}")
+    output_path |> Path.dirname() |> File.mkdir_p!()
+    File.mkdir!(directory)
+
+    try do
+      Mogrify.save(image, path: temporary_path)
+
+      # Unlike File.cp/2, File.copy/2 keeps the permissions of an existing output file
+      case File.copy(temporary_path, output_path) do
+        {:ok, _} -> :ok
+        {:error, reason} -> {:error, {"could not write #{output_path}: #{:file.format_error(reason)}", 1}}
+      end
+    after
+      File.rm_rf(directory)
+    end
+  end
+
+  defp image_format_from_path(path, default \\ "png") do
     case Path.extname(path) do
-      "" -> "png"
+      "" -> default
       # remove "."
       extname -> String.slice(extname, 1..-1//1)
     end

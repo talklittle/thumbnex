@@ -88,7 +88,8 @@ defmodule Thumbnex.ExtractFrame do
   defp check_single_frame_output(opts) do
     with {:ok, output_path} <- Keyword.fetch(opts, :output_path),
          true <- numbered_output?(output_path) do
-      TemporaryFile.check_single_file(output_path)
+      [pattern] = Regex.run(~r/%\d*d/, output_path)
+      TemporaryFile.number_pattern_error(output_path, pattern)
     else
       _ -> :ok
     end

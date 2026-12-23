@@ -499,16 +499,14 @@ defmodule ThumbnexTest do
       end)
     end
 
-    for {function, path} <- [
-          {"single_frame/3", "my%20dog.png"},
-          {"create_thumbnail/3", "my%20dog.png"},
-          {"animated_gif_thumbnail/3", "my%20dog.gif"},
-          {"create_thumbnail/3", "100%off.png"},
-          {"create_thumbnail/3", "100%%.png"},
-          {"create_thumbnail/3", "cat%[w].png"},
-          {"create_thumbnail/3", "cat%5[w].png"},
-          {"animated_gif_thumbnail/3", "100%%.gif"},
-          {"animated_gif_thumbnail/3", "cat%[w].gif"}
+    for {function, path, pattern} <- [
+          {"single_frame/3", "my%20dog.png", "%20d"},
+          {"create_thumbnail/3", "thumb-%d.png", "%d"},
+          {"create_thumbnail/3", "thumb-%03d.png", "%03d"},
+          {"create_thumbnail/3", "my%20dog-%d.png", "%d"},
+          {"create_thumbnail/3", "100%off.png", "%o"},
+          {"animated_gif_thumbnail/3", "thumb-%d.gif", "%d"},
+          {"animated_gif_thumbnail/3", "thumb-%03x.gif", "%03x"}
         ] do
       test "is an error for #{function} with #{path}" do
         in_temporary_dir(fn ->
@@ -522,7 +520,7 @@ defmodule ThumbnexTest do
             end
 
           assert {:error, {message, 1}} = result
-          assert message =~ "must name a single file"
+          assert message =~ "must name a single file, but it contains \"#{unquote(pattern)}\""
           assert File.ls!() == []
         end)
       end
@@ -575,13 +573,50 @@ defmodule ThumbnexTest do
       end
     end
 
-    for path <- ["50%.png", "cat%5B1%5D.png"] do
+    for path <- [
+          "50%.png",
+          "cat%5B1%5D.png",
+          "my%20dog.png",
+          "my%20docs/out.png",
+          "100%%.png",
+          "100%%d.png",
+          "cat%[w].png",
+          "cat%5[w].png"
+        ] do
       test "is not found in #{path}, which create_thumbnail/3 writes" do
         in_temporary_dir(fn ->
-          assert :ok = Thumbnex.create_thumbnail(@fixture_video, unquote(path))
-          assert File.ls!() == [unquote(path)]
+          path = unquote(path)
+
+          assert :ok = Thumbnex.create_thumbnail(@fixture_video, path)
+          assert Path.wildcard("**") == Enum.uniq([hd(Path.split(path)), path])
+          assert image_format(path) == "png"
         end)
       end
+    end
+
+    for path <- ["my%20dog.gif", "my%20dog", "100%%.gif", "cat%[w].gif"] do
+      test "is not found in #{path}, which animated_gif_thumbnail/3 writes" do
+        in_temporary_dir(fn ->
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path))
+          assert File.ls!() == [unquote(path)]
+
+          # Copy the file, because Mogrify would expand some of these names
+          File.cp!(unquote(path), "copy.gif")
+          assert %{format: "gif", frame_count: 4} = "copy.gif" |> Mogrify.open() |> Mogrify.verbose()
+        end)
+      end
+    end
+
+    test "is not found in my%20dog.png, where animated_gif_thumbnail/3 leaves no temporary files after an error" do
+      in_temporary_dir(fn ->
+        in_empty_tmpdir(fn tmpdir ->
+          assert {:error, {message, 1}} = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog.png")
+          assert message =~ "could not write"
+          assert File.ls!(tmpdir) == []
+        end)
+
+        assert File.ls!() == []
+      end)
     end
   end
 
@@ -731,6 +766,100 @@ defmodule ThumbnexTest do
           assert_raise File.Error, fn -> Thumbnex.animated_gif_thumbnail(@fixture_video, "file/out.gif") end
           assert File.ls!(tmpdir) == []
         end)
+      end)
+    end
+  end
+
+  describe "create_thumbnail/3 output format" do
+    for {opts, path, format} <- [
+          {[format: "png"], "out.jpg", "png"},
+          {[format: "jpg"], "out.png", "jpeg"},
+          {[format: ".png"], "out.jpg", "png"},
+          {[format: "jpg"], "out", "jpeg"},
+          {[], "out.jpg", "jpeg"},
+          {[], "out.png", "png"},
+          {[], "out", "png"}
+        ] do
+      test "is #{format} for #{path} with options #{inspect(opts)}" do
+        in_temporary_dir(fn ->
+          assert :ok = Thumbnex.create_thumbnail(@fixture_video, unquote(path), unquote(opts))
+          assert File.ls!() == [unquote(path)]
+          assert image_format(unquote(path)) == unquote(format)
+        end)
+      end
+    end
+
+    test "replaces an existing file and keeps its mode" do
+      in_temporary_dir(fn ->
+        File.write!("out.jpg", "old")
+        File.chmod!("out.jpg", 0o640)
+
+        assert :ok = Thumbnex.create_thumbnail(@fixture_video, "out.jpg", format: "png")
+        assert image_format("out.jpg") == "png"
+        assert Bitwise.band(File.stat!("out.jpg").mode, 0o777) == 0o640
+      end)
+    end
+
+    test "writes through a symlink at the output path" do
+      in_temporary_dir(fn ->
+        File.write!("target.jpg", "old")
+        File.ln_s!("target.jpg", "link.jpg")
+
+        assert :ok = Thumbnex.create_thumbnail(@fixture_video, "link.jpg", format: "png")
+        assert File.read_link!("link.jpg") == "target.jpg"
+        assert image_format("target.jpg") == "png"
+        assert Enum.sort(File.ls!()) == ["link.jpg", "target.jpg"]
+      end)
+    end
+
+    test "writes the exact name for a path that ends in \"[1]\"" do
+      in_temporary_dir(fn ->
+        assert :ok = Thumbnex.create_thumbnail(@fixture_video, "out[1]", format: "jpg")
+        assert File.ls!() == ["out[1]"]
+        assert image_format("out[1]") == "jpeg"
+      end)
+    end
+
+    test "keeps a hard link at the output path" do
+      in_temporary_dir(fn ->
+        File.write!("out.jpg", "old")
+        File.ln!("out.jpg", "other.jpg")
+
+        assert :ok = Thumbnex.create_thumbnail(@fixture_video, "out.jpg", format: "png")
+        assert File.stat!("out.jpg").inode == File.stat!("other.jpg").inode
+        assert image_format("out.jpg") == "png"
+        assert File.read!("other.jpg") == File.read!("out.jpg")
+      end)
+    end
+
+    test "writes into a FIFO at the output path" do
+      in_temporary_dir(fn ->
+        {_, 0} = System.cmd("mkfifo", ["out.jpg"])
+        # Run cat under timeout, so that cat exits if nothing opens the FIFO for writing
+        reader = Task.async(fn -> System.cmd("timeout", ["10", "cat", "out.jpg"]) end)
+        writer = Task.async(fn -> Thumbnex.create_thumbnail(@fixture_video, "out.jpg", format: "png") end)
+
+        assert :ok = Task.await(writer, 15_000)
+        assert {<<0x89, "PNG", _::binary>>, 0} = Task.await(reader, 15_000)
+        assert File.lstat!("out.jpg").type == :other
+      end)
+    end
+
+    test "returns an error and leaves no temporary file when the output is a directory" do
+      in_temporary_dir(fn ->
+        File.mkdir!("out.jpg")
+        File.write!("other.jpg", "old")
+
+        in_empty_tmpdir(fn tmpdir ->
+          assert {:error, {output, status}} = Thumbnex.create_thumbnail(@fixture_video, "out.jpg", format: "png")
+          assert is_binary(output)
+          assert status > 0
+          assert File.ls!(tmpdir) == []
+        end)
+
+        assert Enum.sort(File.ls!()) == ["other.jpg", "out.jpg"]
+        assert File.ls!("out.jpg") == []
+        assert File.read!("other.jpg") == "old"
       end)
     end
   end
