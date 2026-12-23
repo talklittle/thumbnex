@@ -186,6 +186,227 @@ defmodule ThumbnexTest do
     end
   end
 
+  describe "an output path that already exists" do
+    for path <- ["out.png", "out.gif"] do
+      test "is kept by single_frame/3 for #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.write!(path, "old")
+
+          assert {:error, {message, 1}} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 3, output_path: path)
+          assert message =~ "already exists"
+          assert File.ls!() == [path]
+          assert File.read!(path) == "old"
+        end)
+      end
+    end
+
+    for path <- ["out.png", "out.gif"] do
+      test "is overwritten by single_frame/3 with overwrite: true for #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.write!(path, "old")
+
+          assert {:ok, ^path} =
+                   Thumbnex.ExtractFrame.single_frame(@fixture_video, 3, output_path: path, overwrite: true)
+
+          assert File.ls!() == [path]
+          assert File.read!(path) != "old"
+        end)
+      end
+    end
+
+    test "is kept by multiple_frames/4" do
+      in_temporary_dir(fn ->
+        File.write!("out.gif", "old")
+
+        assert {:error, {message, 1}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "out.gif")
+
+        assert message =~ "already exists"
+        assert File.read!("out.gif") == "old"
+      end)
+    end
+
+    test "is overwritten by multiple_frames/4 with overwrite: true" do
+      in_temporary_dir(fn ->
+        File.write!("out.gif", "old")
+        opts = [output_path: "out.gif", overwrite: true]
+
+        assert {:ok, "out.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+        assert %{format: "gif", frame_count: 4} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
+    test "is kept when the output path is a file URL" do
+      in_temporary_dir(fn ->
+        File.write!("out.gif", "old")
+
+        assert {:error, {message, 1}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "file:out.gif")
+
+        assert message =~ "already exists"
+        assert File.ls!() == ["out.gif"]
+        assert File.read!("out.gif") == "old"
+      end)
+    end
+
+    test "is overwritten with overwrite: true when the output path is a file URL" do
+      in_temporary_dir(fn ->
+        File.write!("out.gif", "old")
+        opts = [output_path: "file:out.gif", overwrite: true]
+
+        assert {:ok, "file:out.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+        assert File.ls!() == ["out.gif"]
+        assert %{format: "gif", frame_count: 4} = "out.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
+    for {path, file} <- [{"file:new.gif", "new.gif"}, {"file:a:b.gif", "a:b.gif"}] do
+      test "is created by multiple_frames/4 for #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          file = unquote(file)
+
+          assert {:ok, ^path} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: path)
+          assert File.ls!() == [file]
+          assert %{format: "gif", frame_count: 4} = ("./" <> file) |> Mogrify.open() |> Mogrify.verbose()
+        end)
+      end
+    end
+
+    for {input, output} <- [{"in.mp4", "file:in.mp4"}, {"file:in.mp4", "in.mp4"}],
+        overwrite <- [false, true] do
+      test "is left intact when #{output} is the output path for the input #{input}, with overwrite: #{overwrite}" do
+        in_temporary_dir(fn ->
+          File.cp!(@fixture_video, "in.mp4")
+          input = unquote(input)
+          opts = [output_path: unquote(output), overwrite: unquote(overwrite)]
+
+          assert {:error, {single_message, 1}} = Thumbnex.ExtractFrame.single_frame(input, 0, opts)
+          assert single_message =~ "is the input file"
+          assert {:error, {multiple_message, 1}} = Thumbnex.ExtractFrame.multiple_frames(input, 2, 1, opts)
+          assert multiple_message =~ "is the input file"
+          assert File.read!("in.mp4") == File.read!(@fixture_video)
+        end)
+      end
+    end
+
+    test "is kept when it is a symlink without a target" do
+      in_temporary_dir(fn ->
+        File.ln_s!("target.gif", "link.gif")
+
+        assert {:error, {message, 1}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, output_path: "link.gif")
+
+        assert message =~ "already exists"
+        assert File.ls!() == ["link.gif"]
+        assert File.read_link!("link.gif") == "target.gif"
+      end)
+    end
+
+    test "gives its extension, not the extension of its symlink target, to the output format" do
+      in_temporary_dir(fn ->
+        File.ln_s!("blob.bin", "link.gif")
+        opts = [output_path: "link.gif", overwrite: true]
+
+        assert {:ok, "link.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+
+        assert File.read_link!("link.gif") == "blob.bin"
+        assert %{format: "gif", frame_count: 4} = "blob.bin" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
+    test "is written through with overwrite: true when it is a symlink without a target" do
+      in_temporary_dir(fn ->
+        File.ln_s!("target.gif", "link.gif")
+        opts = [output_path: "link.gif", overwrite: true]
+
+        assert {:ok, "link.gif"} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+        assert File.read_link!("link.gif") == "target.gif"
+        assert %{format: "gif", frame_count: 4} = "target.gif" |> Mogrify.open() |> Mogrify.verbose()
+      end)
+    end
+
+    for overwrite <- [false, true] do
+      test "is kept when it is a cycle of symlinks, with overwrite: #{overwrite}" do
+        in_temporary_dir(fn ->
+          File.ln_s!("b.gif", "a.gif")
+          File.ln_s!("a.gif", "b.gif")
+          opts = [output_path: "a.gif", overwrite: unquote(overwrite)]
+
+          assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 4, 1, opts)
+          assert Enum.sort(File.ls!()) == ["a.gif", "b.gif"]
+          assert File.read_link!("a.gif") == "b.gif"
+          assert File.read_link!("b.gif") == "a.gif"
+        end)
+      end
+    end
+
+    test "is overwritten by multiple_frames/4 for a numbered file" do
+      in_temporary_dir(fn ->
+        File.write!("frame-1.png", "old")
+
+        assert {:ok, "frame-%d.png"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: "frame-%d.png")
+
+        assert image_format("frame-1.png") == "png"
+      end)
+    end
+
+    for {fixture, input} <- [{"cat_2frame.gif", "in.gif"}, {"cat.jpg", "in.jpg"}, {"cat_fade_in.mp4", "in.mp4"}],
+        output <- [input, "./" <> input],
+        overwrite <- [false, true] do
+      test "is left intact when #{output} is the output path for the input #{input}, with overwrite: #{overwrite}" do
+        in_temporary_dir(fn ->
+          fixture = Path.join([__DIR__, "fixtures", unquote(fixture)])
+          input = unquote(input)
+          opts = [output_path: unquote(output), overwrite: unquote(overwrite)]
+          File.cp!(fixture, input)
+
+          assert {:error, {_, _}} = Thumbnex.ExtractFrame.single_frame(input, 0, opts)
+          assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(input, 2, 1, opts)
+          assert File.read!(input) == File.read!(fixture)
+        end)
+      end
+    end
+
+    for {link_type, link_fun} <- [{"symlink", :ln_s!}, {"hard link", :ln!}],
+        overwrite <- [false, true] do
+      test "is left intact when the output path is a #{link_type} to the input, with overwrite: #{overwrite}" do
+        in_temporary_dir(fn ->
+          File.cp!(@fixture_video, "in.mp4")
+          apply(File, unquote(link_fun), ["in.mp4", "link.gif"])
+          opts = [output_path: "link.gif", overwrite: unquote(overwrite)]
+
+          assert {:error, {single_message, 1}} = Thumbnex.ExtractFrame.single_frame("in.mp4", 0, opts)
+          assert single_message =~ "is the input file"
+          assert {:error, {multiple_message, 1}} = Thumbnex.ExtractFrame.multiple_frames("in.mp4", 2, 1, opts)
+          assert multiple_message =~ "is the input file"
+          assert File.read!("in.mp4") == File.read!(@fixture_video)
+        end)
+      end
+    end
+
+    test "is not mistaken for the input when the output path has \"..\" after a symlink to a directory" do
+      in_temporary_dir(fn ->
+        File.mkdir_p!("releases/42")
+        File.ln_s!("releases/42", "current")
+        File.cp!(@fixture_gif, "cat.gif")
+        path = "current/../cat.gif"
+
+        assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame("cat.gif", 0, output_path: path)
+        assert %{format: "gif", frame_count: 1} = "releases/cat.gif" |> Mogrify.open() |> Mogrify.verbose()
+
+        opts = [output_path: path, overwrite: true]
+        assert {:ok, ^path} = Thumbnex.ExtractFrame.multiple_frames("cat.gif", 2, 1, opts)
+        assert %{format: "gif", frame_count: 2} = "releases/cat.gif" |> Mogrify.open() |> Mogrify.verbose()
+
+        assert File.read!("cat.gif") == File.read!(@fixture_gif)
+      end)
+    end
+  end
+
   describe "a time offset past the end of the video" do
     for ext <- [".png", ".jpg"] do
       test "single_frame/3 returns an error for #{ext} output" do
@@ -261,6 +482,26 @@ defmodule ThumbnexTest do
       in_temporary_dir(fn ->
         assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, output_path: "out.gif")
         assert File.exists?("out.gif")
+      end)
+    end
+
+    test "keeps a file that was at the caller's output path before the call" do
+      in_temporary_dir(fn ->
+        File.write!("out.gif", "old")
+        opts = [output_path: "out.gif", overwrite: true]
+
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.single_frame("missing.mp4", 0, opts)
+        assert File.read!("out.gif") == "old"
+      end)
+    end
+
+    test "keeps a symlink that was at the caller's output path before the call" do
+      in_temporary_dir(fn ->
+        File.ln_s!("target.gif", "link.gif")
+        opts = [output_path: "link.gif", overwrite: true]
+
+        assert {:error, {_, _}} = Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 0, 1, opts)
+        assert File.read_link!("link.gif") == "target.gif"
       end)
     end
   end
@@ -349,6 +590,13 @@ defmodule ThumbnexTest do
         assert {:error, :no_such_file} = Thumbnex.Animations.duration("missing-%d.jpg")
         assert {:error, :no_such_file} = Thumbnex.create_thumbnail("missing-%d.jpg", "out.jpg")
       end)
+    end
+  end
+
+  defp image_format(path) do
+    case File.read!(path) do
+      <<0x89, "PNG", _::binary>> -> "png"
+      <<0xFF, 0xD8, 0xFF, _::binary>> -> "jpeg"
     end
   end
 

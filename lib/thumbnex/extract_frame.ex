@@ -18,8 +18,10 @@ defmodule Thumbnex.ExtractFrame do
 
   Options:
 
-  * `:output_path` - Where to store the resulting file. Defaults to temporary file.
+  * `:output_path` - Where to store the resulting file. Must not be the input file. Defaults to temporary file.
   * `:output_ext` - File extension for output. Ignored if `:output_path` is set. Defaults to `".png"`.
+  * `:overwrite` - Replace an existing file at `:output_path`, or the target of a symlink there, instead of
+    returning an error. The old file may be lost even if the extraction fails. Defaults to `false`.
   """
   @spec single_frame(
           file_path :: binary(),
@@ -28,9 +30,7 @@ defmodule Thumbnex.ExtractFrame do
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}}
   def single_frame(file_path, time_offset_seconds, opts \\ []) do
-    output = output(opts, ".png")
-
-    run(file_path, output, fn command ->
+    run(file_path, opts, ".png", fn command ->
       command
       |> add_file_option(option_ss(time_offset_seconds))
       |> add_file_option(option_vframes(1))
@@ -45,8 +45,12 @@ defmodule Thumbnex.ExtractFrame do
 
   Options:
 
-  * `:output_path` - Where to store the resulting file. Defaults to temporary file.
+  * `:output_path` - Where to store the resulting file. Must not be the input file. Defaults to temporary file.
+    For a format with one image per frame, such as PNG, use a pattern such as `"frame-%d.png"`. FFmpeg numbers
+    the files from 1 and replaces existing ones even if `:overwrite` is `false`. The returned path is the pattern.
   * `:output_ext` - File extension for output. Ignored if `:output_path` is set. Defaults to `".gif"`.
+  * `:overwrite` - Replace an existing file at `:output_path`, or the target of a symlink there, instead of
+    returning an error. The old file may be lost even if the extraction fails. Defaults to `false`.
   """
   @spec multiple_frames(
           file_path :: binary(),
@@ -56,12 +60,10 @@ defmodule Thumbnex.ExtractFrame do
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
   def multiple_frames(file_path, frame_count, fps, opts \\ []) when is_number(frame_count) and is_number(fps) do
-    output = output(opts, ".gif")
-
     Animations.duration(file_path)
     |> case do
       {:ok, original_duration} ->
-        run(file_path, output, fn command ->
+        run(file_path, opts, ".gif", fn command ->
           command
           |> add_file_option(option_vframes(frame_count))
           |> add_frame_spacing(original_duration, frame_count, fps)
@@ -72,33 +74,73 @@ defmodule Thumbnex.ExtractFrame do
     end
   end
 
-  defp output(opts, default_ext) do
+  defp run(file_path, opts, default_ext, add_options) do
+    overwrite? = Keyword.get(opts, :overwrite, false)
+
     case Keyword.fetch(opts, :output_path) do
-      {:ok, output_path} -> {output_path, :keep_on_error}
-      :error -> {TemporaryFile.path(Keyword.get(opts, :output_ext, default_ext)), :remove_on_error}
+      {:ok, output_path} ->
+        extract(file_path, output_path, overwrite?, add_options)
+
+      :error ->
+        temporary_path = opts |> Keyword.get(:output_ext, default_ext) |> TemporaryFile.path()
+
+        with {:error, _} = error <- extract(file_path, temporary_path, overwrite?, add_options) do
+          File.rm(temporary_path)
+          error
+        end
     end
   end
 
-  defp run(file_path, {output_path, on_error}, add_options) do
-    result =
-      TemporaryFile.with_literal_path(file_path, fn input_path ->
-        new_command()
-        |> add_global_option(option_abort_on("empty_output"))
-        |> add_input_file(input_path)
-        |> add_output_file(output_path)
-        |> add_options.()
-        |> execute()
-      end)
+  defp extract(file_path, output_path, overwrite?, add_options) do
+    local_output = TemporaryFile.local_path(output_path)
 
-    case result do
-      {:ok, _} ->
-        {:ok, output_path}
+    # Check for the input file and for an existing file here, because FFmpeg skips both of its own checks for some
+    # image files
+    cond do
+      same_file?(TemporaryFile.local_path(file_path), local_output) ->
+        {:error, {"the output path is the input file: #{output_path}", 1}}
 
-      error ->
-        if on_error == :remove_on_error, do: File.rm(output_path)
-        error
+      not overwrite? and match?({:ok, _}, File.lstat(local_output)) ->
+        {:error, {"the output path already exists: #{output_path} (pass overwrite: true to replace it)", 1}}
+
+      true ->
+        with {:ok, _} <- execute_command(file_path, output_path, overwrite?, add_options), do: {:ok, output_path}
     end
   end
+
+  # Also true when one path is a symlink or hard link to the file at the other path
+  defp same_file?(path, other_path) do
+    case {File.stat(path), File.stat(other_path)} do
+      {{:ok, %File.Stat{inode: inode} = stat}, {:ok, other_stat}} when inode != 0 ->
+        {stat.major_device, inode} == {other_stat.major_device, other_stat.inode}
+
+      {{:ok, _}, {:error, _}} ->
+        false
+
+      {{:error, _}, {:ok, _}} ->
+        false
+
+      # Compare the paths as text only when neither file exists, as for the pattern "frame-%d.png", or when the inode
+      # is 0, as for every file on Windows, because Path.expand/1 resolves ".." after a symlink to the wrong directory
+      _ ->
+        Path.expand(path) == Path.expand(other_path)
+    end
+  end
+
+  defp execute_command(file_path, output_path, overwrite?, add_options) do
+    TemporaryFile.with_literal_path(file_path, fn input_path ->
+      new_command()
+      |> add_overwrite(overwrite?)
+      |> add_global_option(option_abort_on("empty_output"))
+      |> add_input_file(input_path)
+      |> add_output_file(output_path)
+      |> add_options.()
+      |> execute()
+    end)
+  end
+
+  defp add_overwrite(command, true = _overwrite?), do: add_global_option(command, option_y())
+  defp add_overwrite(command, false = _overwrite?), do: command
 
   # Guard against still image (no duration) and frame count 0 (divide by zero)
   defp add_frame_spacing(command, duration, frame_count, fps)

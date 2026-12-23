@@ -11,6 +11,14 @@ defmodule Thumbnex.TemporaryFile do
   end
 
   @doc """
+  Return `path` without a leading "file:", because FFmpeg reads and writes the file "out.gif" for the path
+  "file:out.gif".
+  """
+  @spec local_path(path :: binary()) :: binary()
+  def local_path("file:" <> path), do: path
+  def local_path(path), do: path
+
+  @doc """
   Call `fun` with `path`, or with a temporary symlink to it when a `%d` in `path` stops FFmpeg from reading the file.
 
   FFmpeg and ImageMagick take `%d` in a path as the pattern of a numbered image sequence. A path that FFmpeg
