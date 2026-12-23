@@ -269,6 +269,32 @@ defmodule ThumbnexTest do
       end)
     end
 
+    test "is kept by multiple_frames/4 for a .webp path with two number patterns" do
+      in_temporary_dir(fn ->
+        path = "my%20dog%20days.webp"
+        File.write!(path, "old")
+
+        assert {:error, {message, 1}} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: path)
+
+        assert message =~ "already exists"
+        assert File.ls!() == [path]
+        assert File.read!(path) == "old"
+      end)
+    end
+
+    test "is left intact by multiple_frames/4 when its name is the number pattern itself" do
+      in_temporary_dir(fn ->
+        File.write!("frame-%d.png", "old")
+
+        assert {:ok, "frame-%d.png"} =
+                 Thumbnex.ExtractFrame.multiple_frames(@fixture_video, 3, 1, output_path: "frame-%d.png")
+
+        assert Enum.sort(File.ls!()) == ["frame-%d.png", "frame-1.png", "frame-2.png", "frame-3.png"]
+        assert File.read!("frame-%d.png") == "old"
+      end)
+    end
+
     test "is overwritten by multiple_frames/4 with overwrite: true" do
       in_temporary_dir(fn ->
         File.write!("out.gif", "old")
@@ -445,6 +471,117 @@ defmodule ThumbnexTest do
 
         assert File.read!("cat.gif") == File.read!(@fixture_gif)
       end)
+    end
+  end
+
+  describe "an output path with a pattern, where a single file is needed" do
+    for {path, directory} <- [{"out-%d.png", "."}, {"out-%d.webp", "."}, {"dir-%d/out.png", "dir-1"}] do
+      test "is an error for single_frame/3 with #{path}" do
+        in_temporary_dir(fn ->
+          File.mkdir_p!(unquote(directory))
+          before = File.ls!()
+
+          assert {:error, {message, 1}} =
+                   Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: unquote(path))
+
+          assert message =~ "contains \"%d\""
+          assert File.ls!() == before
+          assert File.ls!(unquote(directory)) -- before == []
+        end)
+      end
+    end
+
+    test "is an error for create_thumbnail/3 with a :format that differs from the extension" do
+      in_temporary_dir(fn ->
+        assert {:error, {message, 1}} = Thumbnex.create_thumbnail(@fixture_video, "thumb-%d.jpg", format: "png")
+        assert message =~ "contains \"%d\""
+        assert File.ls!() == []
+      end)
+    end
+
+    for {function, path} <- [
+          {"single_frame/3", "my%20dog.png"},
+          {"create_thumbnail/3", "my%20dog.png"},
+          {"animated_gif_thumbnail/3", "my%20dog.gif"},
+          {"create_thumbnail/3", "100%off.png"},
+          {"create_thumbnail/3", "100%%.png"},
+          {"create_thumbnail/3", "cat%[w].png"},
+          {"create_thumbnail/3", "cat%5[w].png"},
+          {"animated_gif_thumbnail/3", "100%%.gif"},
+          {"animated_gif_thumbnail/3", "cat%[w].gif"}
+        ] do
+      test "is an error for #{function} with #{path}" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+
+          result =
+            case unquote(function) do
+              "single_frame/3" -> Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: path)
+              "create_thumbnail/3" -> Thumbnex.create_thumbnail(@fixture_video, path)
+              "animated_gif_thumbnail/3" -> Thumbnex.animated_gif_thumbnail(@fixture_video, path)
+            end
+
+          assert {:error, {message, 1}} = result
+          assert message =~ "must name a single file"
+          assert File.ls!() == []
+        end)
+      end
+    end
+
+    test "is an error for create_thumbnail/3 when the pattern is in the current directory's name" do
+      in_temporary_dir(fn ->
+        File.mkdir!("dir-%d")
+
+        File.cd!("dir-%d", fn ->
+          assert {:error, {message, 1}} = Thumbnex.create_thumbnail(@fixture_video, "out.png")
+          assert message =~ "must name a single file"
+          assert File.ls!() == []
+        end)
+
+        assert File.ls!() == ["dir-%d"]
+      end)
+    end
+
+    test "is an error for single_frame/3 with a URL" do
+      in_temporary_dir(fn ->
+        opts = [output_path: "http://localhost/my%20dog.png"]
+
+        assert {:error, {message, 1}} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, opts)
+        assert message =~ "must name a single file"
+        assert File.ls!() == []
+      end)
+    end
+
+    for path <- [
+          "my%20dog.gif",
+          "my%20dog.mp4",
+          "my%20dog.apng",
+          "my%20big%20dog.png",
+          "my%20dog%20days.webp",
+          "dir-%d/my%20dog.webp",
+          "dir-%d/my%20big.png",
+          "100%%.png",
+          "cat%[w].png"
+        ] do
+      test "is not found in #{path}, which single_frame/3 writes" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.mkdir_p!(Path.dirname(path))
+
+          assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: path)
+          assert File.ls!(Path.dirname(path)) == [Path.basename(path)]
+          assert File.ls!() == [hd(Path.split(path))]
+        end)
+      end
+    end
+
+    for path <- ["50%.png", "cat%5B1%5D.png"] do
+      test "is not found in #{path}, which create_thumbnail/3 writes" do
+        in_temporary_dir(fn ->
+          assert :ok = Thumbnex.create_thumbnail(@fixture_video, unquote(path))
+          assert File.ls!() == [unquote(path)]
+        end)
+      end
     end
   end
 

@@ -9,6 +9,13 @@ defmodule Thumbnex.ExtractFrame do
   import FFmpex
   use FFmpex.Options
 
+  # The extensions in the IMG_TAGS table of FFmpeg's libavformat/img2.c
+  @numbered_extensions ~w(.jpeg .jpg .jps .mpo .ljpg .jls .png .pns .mng .ppm .pnm .pgm .pgmyuv .pbm .pam .pfm
+                          .phm .cri .pix .dds .mpg1-img .mpg2-img .mpg4-img .y .raw .bmp .tga .tiff .tif .dng
+                          .sgi .ptx .pcd .pcx .pic .pct .pict .sun .ras .rs .im1 .im8 .im24 .im32 .sunras .svg
+                          .svgz .j2c .jp2 .jpc .j2k .dpx .exr .yuv10 .webp .xbm .xpm .xface .xwd .img .ximg
+                          .timg .vbn .jxl .qoi .hdr .wbmp)
+
   @doc """
   Extract a single frame from the input file.
 
@@ -18,7 +25,8 @@ defmodule Thumbnex.ExtractFrame do
 
   Options:
 
-  * `:output_path` - Where to store the resulting file. Must not be the input file. Defaults to temporary file.
+  * `:output_path` - Where to store the resulting file. Must name a single file and must not be the input file.
+    Defaults to temporary file.
   * `:output_ext` - File extension for output. Ignored if `:output_path` is set. Defaults to `".png"`.
   * `:overwrite` - Replace an existing file at `:output_path`, or the target of a symlink there, instead of
     returning an error. The old file may be lost even if the extraction fails. Defaults to `false`.
@@ -30,11 +38,13 @@ defmodule Thumbnex.ExtractFrame do
         ) ::
           {:ok, binary()} | {:error, {binary(), exit_status :: non_neg_integer}}
   def single_frame(file_path, time_offset_seconds, opts \\ []) do
-    run(file_path, opts, ".png", fn command ->
-      command
-      |> add_file_option(option_ss(time_offset_seconds))
-      |> add_file_option(option_vframes(1))
-    end)
+    with :ok <- check_single_frame_output(opts) do
+      run(file_path, opts, ".png", fn command ->
+        command
+        |> add_file_option(option_ss(time_offset_seconds))
+        |> add_file_option(option_vframes(1))
+      end)
+    end
   end
 
   @doc """
@@ -74,6 +84,16 @@ defmodule Thumbnex.ExtractFrame do
     end
   end
 
+  # Reject only a path that FFmpeg would number, because FFmpeg writes a path such as "my%20dog.gif" literally
+  defp check_single_frame_output(opts) do
+    with {:ok, output_path} <- Keyword.fetch(opts, :output_path),
+         true <- numbered_output?(output_path) do
+      TemporaryFile.check_single_file(output_path)
+    else
+      _ -> :ok
+    end
+  end
+
   defp run(file_path, opts, default_ext, add_options) do
     overwrite? = Keyword.get(opts, :overwrite, false)
 
@@ -100,12 +120,30 @@ defmodule Thumbnex.ExtractFrame do
       same_file?(TemporaryFile.local_path(file_path), local_output) ->
         {:error, {"the output path is the input file: #{output_path}", 1}}
 
-      not overwrite? and match?({:ok, _}, File.lstat(local_output)) ->
+      # Ignore a file whose name is the pattern itself, such as "frame-%d.png", because FFmpeg never writes to that file
+      not overwrite? and not numbered_output?(output_path) and match?({:ok, _}, File.lstat(local_output)) ->
         {:error, {"the output path already exists: #{output_path} (pass overwrite: true to replace it)", 1}}
 
       true ->
         with {:ok, _} <- execute_command(file_path, output_path, overwrite?, add_options), do: {:ok, output_path}
     end
+  end
+
+  # FFmpeg numbers files only if the extension is in @numbered_extensions and every "%" in the path belongs to a
+  # "%d", "%03d" or "%%". For ".webp", also require that the path has only one number pattern, because FFmpeg writes a
+  # path such as "my%20dog%20days.webp" literally.
+  defp numbered_output?(output_path) do
+    conversions = ~r/%\d*(.?)/s |> Regex.scan(output_path, capture: :all_but_first) |> List.flatten()
+    ext = String.downcase(extension(output_path))
+
+    "d" in conversions and Enum.all?(conversions, &(&1 in ["d", "%"])) and ext in @numbered_extensions and
+      (ext != ".webp" or TemporaryFile.sequence_pattern?(output_path))
+  end
+
+  # Prepend "x" because Path.extname/1 returns "" for a name such as ".gif", from which FFmpeg takes the format
+  defp extension(output_path) do
+    name = output_path |> TemporaryFile.local_path() |> Path.basename()
+    Path.extname("x" <> name)
   end
 
   # Also true when one path is a symlink or hard link to the file at the other path

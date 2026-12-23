@@ -19,6 +19,22 @@ defmodule Thumbnex.TemporaryFile do
   def local_path(path), do: path
 
   @doc """
+  Return an error if `path` contains a pattern that ImageMagick replaces: `%d`, `%o`, `%x`, `%[` or `%%`.
+  """
+  @spec check_single_file(path :: binary()) :: :ok | {:error, {binary(), exit_status :: non_neg_integer}}
+  def check_single_file(path) do
+    case Regex.run(~r/%(?:\d*[dox\[]|%)/, path) do
+      nil ->
+        :ok
+
+      [pattern] ->
+        {:error,
+         {"the output path must name a single file, but it contains \"#{pattern}\", " <>
+            "which FFmpeg or ImageMagick would replace: #{path}", 1}}
+    end
+  end
+
+  @doc """
   Call `fun` with `path`, or with a temporary symlink to it when a `%d` in `path` stops FFmpeg from reading the file.
 
   FFmpeg and ImageMagick take `%d` in a path as the pattern of a numbered image sequence. A path that FFmpeg

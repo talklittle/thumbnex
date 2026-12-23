@@ -6,10 +6,12 @@ defmodule Thumbnex do
   alias Thumbnex.Animations
   alias Thumbnex.ExtractFrame
   alias Thumbnex.Gifs
+  alias Thumbnex.TemporaryFile
 
   @doc """
   Create a thumbnail image.
 
+  The output path must name a single file.
   Image format is inferred from output path file extension.
   To override, pass the `:format` option.
 
@@ -37,7 +39,8 @@ defmodule Thumbnex do
     desired_width = number_opt(opts, :width, nil)
     desired_height = number_opt(opts, :height, nil)
 
-    with {:ok, duration} <- Animations.duration(input_path),
+    with :ok <- TemporaryFile.check_single_file(output_path),
+         {:ok, duration} <- Animations.duration(input_path),
          {:ok, frame_time} <- {:ok, number_opt(opts, :time_offset, frame_time(duration))},
          {:ok, single_frame_path} <-
            ExtractFrame.single_frame(input_path, frame_time, output_ext: ".#{format}") do
@@ -54,6 +57,8 @@ defmodule Thumbnex do
 
   @doc """
   Create an animated GIF preview.
+
+  The output path must name a single file.
 
   Options:
 
@@ -79,18 +84,15 @@ defmodule Thumbnex do
     fps = number_opt(opts, :fps, 1)
     optimize = Keyword.get(opts, :optimize, true)
 
-    ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif")
-    |> case do
-      {:ok, multi_frame_path} ->
-        save_and_remove(multi_frame_path, output_path, fn image ->
-          image
-          |> resize_if_different(desired_width, desired_height)
-          |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
-          |> optimize_mogrify_image(optimize)
-        end)
-
-      res ->
-        res
+    with :ok <- TemporaryFile.check_single_file(output_path),
+         {:ok, multi_frame_path} <-
+           ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif") do
+      save_and_remove(multi_frame_path, output_path, fn image ->
+        image
+        |> resize_if_different(desired_width, desired_height)
+        |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
+        |> optimize_mogrify_image(optimize)
+      end)
     end
   end
 
