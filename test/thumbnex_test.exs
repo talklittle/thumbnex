@@ -135,6 +135,162 @@ defmodule ThumbnexTest do
     assert optimized < unoptimized
   end
 
+  for opts <- [
+        [width: 160, height: 120],
+        [width: 160, height: 120, optimize: false],
+        [max_width: 160, max_height: 120],
+        [max_width: 160, max_height: 120, optimize: false]
+      ] do
+    test "animated_gif_thumbnail/3 keeps the motion of the video with #{inspect(opts)}" do
+      in_temporary_dir(fn ->
+        write_moving_box_video("box.mkv")
+
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "full.gif", optimize: false)
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "half.gif", unquote(opts))
+
+        full = box_edges("full.gif", 320, 240)
+        half = box_edges("half.gif", 160, 120)
+
+        assert length(Enum.uniq(full)) == 4
+        assert length(half) == 4
+
+        for {full_edges, half_edges} <- Enum.zip(full, half),
+            {full_edge, half_edge} <- Enum.zip(full_edges, half_edges) do
+          assert_in_delta half_edge, full_edge / 2, 2
+        end
+      end)
+    end
+  end
+
+  for path <- ["out.jpg", "my%20dog.png", "out.tiff", "out.tif", "out.pm", "out.gif87", "out.jpg.gz"],
+      optimize <- [true, false] do
+    test "animated_gif_thumbnail/3 writes full frames to #{path} with optimize: #{optimize}" do
+      in_temporary_dir(fn ->
+        write_moving_box_video("box.mkv")
+
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", unquote(path), optimize: unquote(optimize))
+
+        sizes =
+          for file <- File.ls!() -- ["box.mkv"] do
+            # Rename the file, because ImageMagick would replace a "%" in the path
+            File.rename!(file, "frame" <> Path.extname(file))
+            {sizes, 0} = System.cmd("identify", ["-format", "%wx%h\\n", "frame" <> Path.extname(file)])
+            String.split(sizes)
+          end
+
+        assert List.flatten(sizes) == List.duplicate("320x240", 4)
+      end)
+    end
+  end
+
+  test "animated_gif_thumbnail/3 writes full frames if ImageMagick cannot list its formats" do
+    replace_convert(~S([ "$1" = -list ] && exit 1; exec "$convert" "$@"))
+
+    in_temporary_dir(fn ->
+      write_moving_box_video("box.mkv")
+
+      assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "out.png")
+      assert {sizes, 0} = System.cmd("identify", ["-format", "%wx%h\\n" | Path.wildcard("out-*.png")])
+      assert String.split(sizes) == List.duplicate("320x240", 4)
+    end)
+  end
+
+  test "animated_gif_thumbnail/3 writes full frames if ImageMagick lists its formats without a module column" do
+    replace_convert(~S"""
+    [ "$1" = -list ] || exec "$convert" "$@"
+    "$convert" "$@" | sed -E 's/^( *[^ ]+ +)[^ ]+ +([r-][w-][+-] )/\1\2/'
+    """)
+
+    in_temporary_dir(fn ->
+      write_moving_box_video("box.mkv")
+
+      assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "out.png")
+      assert {sizes, 0} = System.cmd("identify", ["-format", "%wx%h\\n" | Path.wildcard("out-*.png")])
+      assert String.split(sizes) == List.duplicate("320x240", 4)
+    end)
+  end
+
+  test "animated_gif_thumbnail/3 optimizes a GIF with an uppercase extension" do
+    in_temporary_dir(fn ->
+      assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "lower.gif")
+      assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "upper.GIF")
+      assert File.stat!("upper.GIF").size == File.stat!("lower.gif").size
+    end)
+  end
+
+  for path <- ["thumb.gif.tmp", "sale 2.5%"] do
+    test "animated_gif_thumbnail/3 optimizes #{path}, which ImageMagick writes as a GIF" do
+      in_temporary_dir(fn ->
+        assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "thumb.gif")
+        assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path))
+        assert File.stat!(unquote(path)).size == File.stat!("thumb.gif").size
+      end)
+    end
+  end
+
+  for path <- ["out.gif.gz", "out.GIF.GZ", "out.gif.Z", "out.gif.bz2", "out.gz", "out.gif.tmp.gz", "my%20dog.gif.gz"] do
+    test "animated_gif_thumbnail/3 optimizes #{path}, which ImageMagick writes as a compressed GIF" do
+      in_temporary_dir(fn ->
+        write_moving_box_video("box.mkv")
+
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "plain.gif")
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", unquote(path))
+
+        # Rename the file, because ImageMagick would replace a "%" in the path
+        File.rename!(unquote(path), "compressed" <> Path.extname(unquote(path)))
+
+        [plain, compressed] =
+          for file <- ["plain.gif", "compressed" <> Path.extname(unquote(path))] do
+            assert {frames, 0} = System.cmd("identify", ["-format", "%m %wx%h%O\\n", file])
+            String.split(frames, "\n", trim: true)
+          end
+
+        assert ["GIF 320x240+0+0" | _] = plain
+        assert compressed == plain
+      end)
+    end
+  end
+
+  for opts <- [[], [width: 160, height: 120], [max_width: 160]] do
+    test "animated_gif_thumbnail/3 stores only the changed area with optimize: false and #{inspect(opts)}" do
+      in_temporary_dir(fn ->
+        write_moving_box_video("box.mkv", "color=gray:s=320x240:d=4:r=10,noise=alls=100")
+
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "out.gif", [optimize: false] ++ unquote(opts))
+
+        assert {"", 0} = System.cmd("convert", ["out.gif", "-coalesce", "full.gif"], stderr_to_stdout: true)
+        assert File.stat!("out.gif").size < File.stat!("full.gif").size / 2
+      end)
+    end
+  end
+
+  for opts <- [[max_width: 320], [width: 320, height: 240]] do
+    test "animated_gif_thumbnail/3 keeps the file small with optimize: false and #{inspect(opts)}, the video's own size" do
+      in_temporary_dir(fn ->
+        # Move a box along the top and the bottom edge, so that the changed area covers most of each frame
+        write_moving_box_video(
+          "box.mkv",
+          "color=gray:s=320x240:d=4:r=10,noise=c0s=30[noise];color=blue:s=40x40:d=4:r=10,split[top][bottom];" <>
+            "[noise][top]overlay=x=t*60:y=0[with_top];[with_top][bottom]overlay=x=280-t*60:y=200"
+        )
+
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "plain.gif", optimize: false)
+        assert :ok = Thumbnex.animated_gif_thumbnail("box.mkv", "sized.gif", [optimize: false] ++ unquote(opts))
+
+        assert File.stat!("sized.gif").size < File.stat!("plain.gif").size * 1.5
+
+        [plain, sized] =
+          for file <- ["plain.gif", "sized.gif"] do
+            assert {pixels, 0} = System.cmd("convert", [file, "-coalesce", "-depth", "8", "rgb:-"])
+            pixels
+          end
+
+        assert byte_size(plain) == 4 * 320 * 240 * 3
+        assert sized == plain
+      end)
+    end
+  end
+
   test "invalid video" do
     assert {:error, _reason} =
              Thumbnex.create_thumbnail(@fixture_invalid_video, @output_file, time_offset: 0)
@@ -1069,6 +1225,19 @@ defmodule ThumbnexTest do
       end)
     end
 
+    for path <- ["out.gif", "out.jpg"] do
+      test "animated_gif_thumbnail/3 returns the output of ImageMagick when every call fails for #{path}" do
+        replace_convert("echo boom; exit 1")
+
+        in_temporary_dir(fn ->
+          in_empty_tmpdir(fn tmpdir ->
+            assert {:error, {"boom\n", 1}} = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path))
+            assert File.ls!(tmpdir) == []
+          end)
+        end)
+      end
+    end
+
     test "other failures are raised and the temporary file is removed" do
       in_temporary_dir(fn ->
         File.write!("file", "")
@@ -1235,6 +1404,31 @@ defmodule ThumbnexTest do
     Path.expand(path)
   end
 
+  # Write a 320x240 video of a red box that moves from left to right
+  defp write_moving_box_video(path, background \\ "color=blue:s=320x240:d=4:r=10") do
+    filter =
+      "#{background}[background];color=red:s=40x40:d=4:r=10[box];[background][box]overlay=x=t*60:y=100"
+
+    args = ["-v", "error", "-filter_complex", filter, "-c:v", "ffv1", path]
+    assert {"", 0} = System.cmd("ffmpeg", args, stderr_to_stdout: true)
+  end
+
+  # Return the left, right, top and bottom edge of the red area in each frame, as a viewer shows the frame
+  defp box_edges(gif_path, width, height) do
+    {pixels, 0} = System.cmd("convert", [gif_path, "-coalesce", "-depth", "8", "rgb:-"])
+
+    for <<frame::binary-size(width * height * 3) <- pixels>> do
+      red =
+        for {<<r, _g, b>>, index} <- Enum.with_index(for <<pixel::binary-size(3) <- frame>>, do: pixel),
+            r > 128 and b < 128,
+            do: {rem(index, width), div(index, width)}
+
+      {{left, _}, {right, _}} = Enum.min_max_by(red, &elem(&1, 0))
+      {{_, top}, {_, bottom}} = Enum.min_max_by(red, &elem(&1, 1))
+      [left, right, top, bottom]
+    end
+  end
+
   # Run the shell script `script`, where "$ffmpeg" is the path of FFmpeg, in place of FFmpeg until the test ends
   defp replace_ffmpeg(script) do
     wrapper = Path.join(System.tmp_dir!(), "thumbnex-test-ffmpeg-#{System.unique_integer([:positive])}")
@@ -1244,6 +1438,20 @@ defmodule ThumbnexTest do
 
     on_exit(fn ->
       Application.delete_env(:ffmpex, :ffmpeg_path)
+      File.rm(wrapper)
+    end)
+  end
+
+  # Run the shell script `script`, where "$convert" is the path of ImageMagick's convert, in place of convert until the
+  # test ends
+  defp replace_convert(script) do
+    wrapper = Path.join(System.tmp_dir!(), "thumbnex-test-convert-#{System.unique_integer([:positive])}")
+    File.write!(wrapper, "#!/bin/sh\nconvert='#{System.find_executable("convert")}'\n#{script}\n")
+    File.chmod!(wrapper, 0o755)
+    Application.put_env(:mogrify, :convert_command, path: wrapper)
+
+    on_exit(fn ->
+      Application.delete_env(:mogrify, :convert_command)
       File.rm(wrapper)
     end)
   end

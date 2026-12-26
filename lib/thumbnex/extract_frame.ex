@@ -80,6 +80,7 @@ defmodule Thumbnex.ExtractFrame do
           command
           |> add_file_option(option_vframes(frame_count))
           |> add_frame_spacing(original_duration, frame_count, fps)
+          |> add_full_frames(Keyword.get(opts, :full_frames, false))
         end)
 
       res ->
@@ -281,4 +282,13 @@ defmodule Thumbnex.ExtractFrame do
   end
 
   defp add_frame_spacing(command, _no_duration, _frame_count, _fps), do: command
+
+  # Handle :full_frames, an internal option for GIF output. It makes FFmpeg store every frame in full, instead of only
+  # the area that changed.
+  defp add_full_frames(command, true = _full_frames?) do
+    option = %FFmpex.Option{name: "-gifflags", require_arg: true, argument: "-offsetting-transdiff"}
+    add_file_option(command, option)
+  end
+
+  defp add_full_frames(command, false = _full_frames?), do: command
 end

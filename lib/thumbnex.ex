@@ -68,7 +68,7 @@ defmodule Thumbnex do
   * `:max_height` - Maximum height of the thumbnail.
   * `:frame_count` - Number of frames to output. Default 4.
   * `:fps` - Frames per second of output GIF. Default 1.
-  * `:optimize` - Add mogrify options to reduce output size. Default true.
+  * `:optimize` - Add mogrify options to reduce the size of a GIF output file. Default true.
   """
   @spec animated_gif_thumbnail(binary, binary, Keyword.t()) ::
           :ok | {:error, {binary(), exit_status :: non_neg_integer}} | FFprobe.error()
@@ -83,15 +83,24 @@ defmodule Thumbnex do
     frame_count = number_opt(opts, :frame_count, 4)
     fps = number_opt(opts, :fps, 1)
     optimize = Keyword.get(opts, :optimize, true)
+    format = image_format_from_path(output_path, "gif")
+    gif? = Gifs.output_path?(output_path)
+    resize? = Enum.any?([:width, :height, :max_width, :max_height], &is_number(opts[&1]))
+    # Extract full frames for a resize or another format, because FFmpeg stores only the changed area of each later
+    # frame by default, and ImageMagick would treat that area as a whole frame
+    full_frames? = resize? or not gif?
 
     with :ok <- check_output_path(output_path),
          {:ok, multi_frame_path} <-
-           ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif") do
-      save_and_remove(multi_frame_path, output_path, image_format_from_path(output_path, "gif"), fn image ->
-        image
-        |> resize_if_different(desired_width, desired_height)
-        |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
-        |> optimize_mogrify_image(optimize)
+           ExtractFrame.multiple_frames(input_path, frame_count, fps, output_ext: ".gif", full_frames: full_frames?) do
+      save_and_remove(multi_frame_path, output_path, format, fn image ->
+        image =
+          image
+          |> resize_if_different(desired_width, desired_height)
+          |> Mogrify.resize_to_limit("#{max_width}x#{max_height}")
+
+        # Skip other formats, because the reduction crops each frame to the area that changed
+        if gif?, do: reduce_gif_size(image, optimize, full_frames?), else: image
       end)
     end
   end
@@ -232,11 +241,20 @@ defmodule Thumbnex do
     end
   end
 
-  defp optimize_mogrify_image(image, true = _optimize) do
-    Gifs.optimize_mogrify_image(image)
-  end
+  defp reduce_gif_size(image, optimize, full_frames?) do
+    cond do
+      optimize ->
+        Gifs.optimize_mogrify_image(image)
 
-  defp optimize_mogrify_image(image, false = _optimize), do: image
+      # Reduce full frames even without :optimize, because these options are lossless and full frames can make the file
+      # many times larger
+      full_frames? ->
+        image |> Mogrify.custom("layers", "OptimizeFrame") |> Mogrify.custom("layers", "OptimizeTransparency")
+
+      true ->
+        image
+    end
+  end
 
   defp number_opt(opts, key, default) do
     value = Keyword.get(opts, key)
