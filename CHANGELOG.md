@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### 0.7.1 (2026-12-26)
+
+**Note:** Version 0.7.0 had breaking changes. Be sure to scroll down and check the changes for 0.7.0.
+
+* Fixed `Thumbnex.animated_gif_thumbnail/3` writing a GIF to an output path such as `my%20dog.jpg.gz`. It now writes one compressed JPEG per frame, `my%20dog.jpg-0.gz`, `my%20dog.jpg-1.gz` and so on, with the same numbering as for `out.jpg.gz`. (Regression in 0.7.0)
+* Fixed `Thumbnex.animated_gif_thumbnail/3` creating a broken animation when `:width`, `:height`, `:max_width` or `:max_height` is set. Moving parts of the video could stay in place or appear at the wrong size.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` cropping images when the output is not a GIF, such as `out.jpg` or `out.tiff`. The `:optimize` option now applies only to GIF output.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` returning an error for an output path such as `my%20dog.jpg`. It now writes one file per frame, `my%20dog-0.jpg`, `my%20dog-1.jpg` and so on, with the same numbering as for `out.jpg`.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` returning an error for an output path such as `sale 2.5%`.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` returning an error for an output path such as `my%20dog.gif` when the path of the temporary directory also contains `%`. This happened with ImageMagick 7.
+* Fixed `Thumbnex.animated_gif_thumbnail/3` returning `:ok` for an output path such as `my%20dog.html` after writing a page whose image is missing. It now returns an error. For HTML and other formats that ImageMagick writes as several files, use an output path without `%`.
+
 ## 0.7.0 (2026-12-26)
 
 * Breaking changes
