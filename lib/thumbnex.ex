@@ -151,7 +151,7 @@ defmodule Thumbnex do
     try do
       Mogrify.save(image, path: temporary_path)
 
-      with :ok <- check_written_files(directory, Path.extname(temporary_path), output_path) do
+      with :ok <- check_written_files(directory, temporary_path, output_path) do
         Enum.reduce_while(files_to_copy(directory, temporary_path, output_path), :ok, fn {source, target}, :ok ->
           case copy(source, target) do
             :ok -> {:cont, :ok}
@@ -166,8 +166,9 @@ defmodule Thumbnex do
 
   # Reject a format such as HTML, because ImageMagick writes each image on the page to a separate file, and the page
   # contains the temporary path of that file
-  defp check_written_files(directory, extension, output_path) do
-    extensions = directory |> File.ls!() |> Enum.map(&Path.extname/1) |> Enum.uniq() |> Enum.sort()
+  defp check_written_files(directory, temporary_path, output_path) do
+    extension = temporary_path |> Path.basename() |> full_extension()
+    extensions = directory |> File.ls!() |> Enum.map(&full_extension/1) |> Enum.uniq() |> Enum.sort()
 
     if extensions in [[], [extension]] do
       :ok
@@ -178,9 +179,12 @@ defmodule Thumbnex do
     end
   end
 
+  # Return ".jpg" for "thumbnail-0.jpg", and ".jpg.gz" for "thumbnail.jpg-0.gz"
+  defp full_extension(name), do: String.replace(name, ~r/^[^.]*|-\d+(?=\.[^.]*$)/, "")
+
   # Return a list of {source, target} paths
   defp files_to_copy(directory, temporary_path, output_path) do
-    case number_suffixes(directory) do
+    case number_suffixes(directory, temporary_path) do
       # Return the missing file, so that copying fails if ImageMagick wrote nothing
       [] ->
         [{temporary_path, output_path}]
@@ -198,9 +202,12 @@ defmodule Thumbnex do
   end
 
   # Return a list such as ["-0", "-1"] for numbered files, with "" for a file without a number
-  defp number_suffixes(directory) do
+  defp number_suffixes(directory, temporary_path) do
+    # Keep "thumbnail.jpg" for "thumbnail.jpg.gz", because ImageMagick then writes "thumbnail.jpg-0.gz"
+    root = temporary_path |> Path.basename() |> Path.rootname()
+
     for name <- File.ls!(directory),
-        [suffix] <- [Regex.run(~r/^thumbnail((?:-\d+)?)\./, name, capture: :all_but_first)],
+        [suffix] <- [Regex.run(~r/^#{Regex.escape(root)}((?:-\d+)?)\./, name, capture: :all_but_first)],
         do: suffix
   end
 
@@ -215,10 +222,13 @@ defmodule Thumbnex do
   end
 
   defp image_format_from_path(path, default \\ "png") do
-    case Path.extname(path) do
-      "" -> default
+    # Require a file name before ".jpg.gz", because ImageMagick ignores the "jpg" of a hidden file such as "dir/.jpg.gz"
+    case {Path.extname(path), Regex.run(~r/[^\/]\.(\w+\.(?:gz|z|bz2))\z/i, path)} do
+      # Return "jpg.gz" for "out.jpg.gz", because ImageMagick takes the format from the "jpg"
+      {_, [_, format]} -> format
+      {"", nil} -> default
       # remove "."
-      extname -> String.slice(extname, 1..-1//1)
+      {extname, nil} -> String.slice(extname, 1..-1//1)
     end
   end
 

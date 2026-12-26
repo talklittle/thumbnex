@@ -905,6 +905,38 @@ defmodule ThumbnexTest do
       end
     end
 
+    for name <- ["my%20dog", "sale 5%"], ext <- [".jpg.gz", ".jpg.bz2"] do
+      test "is not found in #{name}#{ext}, where animated_gif_thumbnail/3 writes the same files as for out#{ext}" do
+        in_temporary_dir(fn ->
+          {name, ext} = {unquote(name), unquote(ext)}
+          read_files = fn prefix -> for file <- Path.wildcard(prefix <> "*"), do: {file, File.read!(file)} end
+
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "out" <> ext, frame_count: 3)
+          expected = for {file, content} <- read_files.("out"), do: {String.replace_prefix(file, "out", name), content}
+          assert length(expected) >= 3
+
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, name <> ext, frame_count: 3)
+          assert read_files.(name) == expected
+        end)
+      end
+    end
+
+    test "is not found in my%20dog.jpg.gz, which animated_gif_thumbnail/3 writes for a single frame" do
+      in_temporary_dir(fn ->
+        assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog.jpg.gz", frame_count: 1)
+        assert File.ls!() == ["my%20dog.jpg.gz"]
+        assert <<0xFF, 0xD8, 0xFF, _::binary>> = "my%20dog.jpg.gz" |> File.read!() |> :zlib.gunzip()
+      end)
+    end
+
+    test "is not found in x%20/.jpg.gz, which animated_gif_thumbnail/3 writes as a compressed GIF" do
+      in_temporary_dir(fn ->
+        assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "x%20/.jpg.gz", frame_count: 3)
+        assert File.ls!("x%20") == [".jpg.gz"]
+        assert <<"GIF8", _::binary>> = "x%20/.jpg.gz" |> File.read!() |> :zlib.gunzip()
+      end)
+    end
+
     test "is not found in my%20dog.jpg, which animated_gif_thumbnail/3 writes for a single frame" do
       in_temporary_dir(fn ->
         assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog.jpg", frame_count: 1)
@@ -913,7 +945,7 @@ defmodule ThumbnexTest do
       end)
     end
 
-    for path <- ["my%20dog.gif", "my%20dog.tiff"] do
+    for path <- ["my%20dog.gif", "my%20dog.tiff", "my%20dog.gif.gz"] do
       test "is not found in #{path}, which animated_gif_thumbnail/3 writes if the temporary directory contains \"%\"" do
         in_temporary_dir(fn ->
           in_empty_tmpdir("50%", fn tmpdir ->
@@ -929,7 +961,7 @@ defmodule ThumbnexTest do
       end
     end
 
-    for ext <- [".html", ".mpc"] do
+    for ext <- [".html", ".mpc", ".html.gz", ".mpc.gz"] do
       test "is not found in my%20dog#{ext}, where animated_gif_thumbnail/3 rejects output in several files" do
         in_temporary_dir(fn ->
           path = "my%20dog#{unquote(ext)}"
@@ -940,7 +972,7 @@ defmodule ThumbnexTest do
                        Thumbnex.animated_gif_thumbnail(@fixture_video, path, frame_count: frame_count)
 
               assert message =~ "could not write"
-              assert message =~ "several files"
+              assert message =~ "writes #{unquote(ext)} output as several files"
             end
 
             assert File.ls!(tmpdir) == []
