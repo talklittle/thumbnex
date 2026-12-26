@@ -654,6 +654,7 @@ defmodule ThumbnexTest do
           "my%20dog%20days.webp",
           "dir-%d/my%20dog.webp",
           "dir-%d/my%20big.png",
+          "50%off/out.png",
           "100%%.png",
           "cat%[w].png"
         ] do
@@ -665,6 +666,20 @@ defmodule ThumbnexTest do
           assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, output_path: path)
           assert File.ls!(Path.dirname(path)) == [Path.basename(path)]
           assert File.ls!() == [hd(Path.split(path))]
+        end)
+      end
+    end
+
+    for path <- ["my%20big.png", "100%%.png", "cat%[w].png"] do
+      test "is not found in #{path}, which single_frame/3 overwrites" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
+          File.write!(path, "old")
+          opts = [output_path: path, overwrite: true]
+
+          assert {:ok, ^path} = Thumbnex.ExtractFrame.single_frame(@fixture_video, 0, opts)
+          assert File.ls!() == [path]
+          assert image_format(path) == "png"
         end)
       end
     end

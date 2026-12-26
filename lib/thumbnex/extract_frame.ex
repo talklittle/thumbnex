@@ -43,6 +43,9 @@ defmodule Thumbnex.ExtractFrame do
         command
         |> add_file_option(option_ss(time_offset_seconds))
         |> add_file_option(option_vframes(1))
+        # Make FFmpeg write to the exact output path, because FFmpeg 4.4 writes "my%20big.png" to a file named "my".
+        # FFmpeg ignores this option for other formats, such as GIF.
+        |> add_file_option(option_update(1))
       end)
     end
   end
