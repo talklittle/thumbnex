@@ -705,7 +705,7 @@ defmodule ThumbnexTest do
       end
     end
 
-    for path <- ["my%20dog.gif", "my%20dog", "100%%.gif", "cat%[w].gif"] do
+    for path <- ["my%20dog.gif", "my%20dog", "100%%.gif", "cat%[w].gif", "sale 2.5%"] do
       test "is not found in #{path}, which animated_gif_thumbnail/3 writes" do
         in_temporary_dir(fn ->
           assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path))
@@ -718,16 +718,97 @@ defmodule ThumbnexTest do
       end
     end
 
-    test "is not found in my%20dog.png, where animated_gif_thumbnail/3 leaves no temporary files after an error" do
-      in_temporary_dir(fn ->
-        in_empty_tmpdir(fn tmpdir ->
-          assert {:error, {message, 1}} = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog.png")
-          assert message =~ "could not write"
-          assert File.ls!(tmpdir) == []
-        end)
+    for {path, files} <- [
+          {"out.jpg", ["out-0.jpg", "out-1.jpg", "out-2.jpg"]},
+          {"my%20dog.jpg", ["my%20dog-0.jpg", "my%20dog-1.jpg", "my%20dog-2.jpg"]},
+          {"50%.png", ["50%-0.png", "50%-1.png", "50%-2.png"]},
+          {"my%20docs/out.jpg", ["out-0.jpg", "out-1.jpg", "out-2.jpg"]}
+        ] do
+      test "is not found in #{path}, where animated_gif_thumbnail/3 writes one file per frame" do
+        in_temporary_dir(fn ->
+          path = unquote(path)
 
-        assert File.ls!() == []
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, path, frame_count: 3)
+          assert path |> Path.dirname() |> File.ls!() |> Enum.sort() == unquote(files)
+        end)
+      end
+    end
+
+    for ext <- [".jps", ".shtml"] do
+      test "is not found in my%20dog#{ext}, where animated_gif_thumbnail/3 writes the same files as for out#{ext}" do
+        in_temporary_dir(fn ->
+          ext = unquote(ext)
+
+          # Compare with the files for "out", because their numbering depends on the ImageMagick version
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "out" <> ext, frame_count: 3)
+          expected = File.ls!() |> Enum.map(&String.replace_prefix(&1, "out", "my%20dog")) |> Enum.sort()
+
+          assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog" <> ext, frame_count: 3)
+          assert Path.wildcard("my*") |> Enum.sort() == expected
+        end)
+      end
+    end
+
+    test "is not found in my%20dog.jpg, which animated_gif_thumbnail/3 writes for a single frame" do
+      in_temporary_dir(fn ->
+        assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, "my%20dog.jpg", frame_count: 1)
+        assert File.ls!() == ["my%20dog.jpg"]
+        assert image_format("my%20dog.jpg") == "jpeg"
       end)
+    end
+
+    for path <- ["my%20dog.gif", "my%20dog.tiff"] do
+      test "is not found in #{path}, which animated_gif_thumbnail/3 writes if the temporary directory contains \"%\"" do
+        in_temporary_dir(fn ->
+          in_empty_tmpdir("50%", fn tmpdir ->
+            assert :ok = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path), frame_count: 3)
+            assert File.ls!() == [unquote(path)]
+            assert File.ls!(tmpdir) == []
+
+            # Rename the file, because ImageMagick would replace a "%" in the path
+            File.rename!(unquote(path), "frames")
+            assert {"xxx", 0} = System.cmd("identify", ["-format", "x", "frames"])
+          end)
+        end)
+      end
+    end
+
+    for ext <- [".html", ".mpc"] do
+      test "is not found in my%20dog#{ext}, where animated_gif_thumbnail/3 rejects output in several files" do
+        in_temporary_dir(fn ->
+          path = "my%20dog#{unquote(ext)}"
+
+          in_empty_tmpdir(fn tmpdir ->
+            for frame_count <- [1, 3] do
+              assert {:error, {message, 1}} =
+                       Thumbnex.animated_gif_thumbnail(@fixture_video, path, frame_count: frame_count)
+
+              assert message =~ "could not write"
+              assert message =~ "several files"
+            end
+
+            assert File.ls!(tmpdir) == []
+          end)
+
+          # Ignore "thumbnail_map.shtml", which ImageMagick writes to the current directory for every HTML page
+          assert Path.wildcard("my*") == []
+        end)
+      end
+    end
+
+    for {path, blocked} <- [{"my%20dog.gif", "my%20dog.gif"}, {"my%20dog.jpg", "my%20dog-1.jpg"}] do
+      test "is not found in #{path}, where animated_gif_thumbnail/3 leaves no temporary files after an error" do
+        in_temporary_dir(fn ->
+          File.mkdir!(unquote(blocked))
+
+          in_empty_tmpdir(fn tmpdir ->
+            assert {:error, {message, 1}} = Thumbnex.animated_gif_thumbnail(@fixture_video, unquote(path))
+            assert message =~ "could not write"
+            assert message =~ unquote(blocked)
+            assert File.ls!(tmpdir) == []
+          end)
+        end)
+      end
     end
   end
 
@@ -1174,8 +1255,8 @@ defmodule ThumbnexTest do
     File.cd!(dir, fun)
   end
 
-  defp in_empty_tmpdir(fun) do
-    tmpdir = Path.join(System.tmp_dir!(), "thumbnex-test-tmpdir-#{System.unique_integer([:positive])}")
+  defp in_empty_tmpdir(name_suffix \\ "", fun) do
+    tmpdir = Path.join(System.tmp_dir!(), "thumbnex-test-tmpdir-#{System.unique_integer([:positive])}#{name_suffix}")
     File.mkdir_p!(tmpdir)
     original = System.get_env("TMPDIR")
 

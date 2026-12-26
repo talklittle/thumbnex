@@ -132,22 +132,76 @@ defmodule Thumbnex do
   # Save to a temporary file with extension matching the desired format, and copy that file to the
   # output path, because ImageMagick determines the format from the file extension.
   defp save_through_copy(image, output_path, format) do
-    # Use a new directory, because ImageMagick writes several numbered files if the format holds one image per file
+    # Use a new directory, so that the directory contains only the files that ImageMagick wrote
     directory = TemporaryFile.path("")
-    temporary_path = Path.join(directory, "thumbnail.#{format}")
+    # Replace "%", because ImageMagick would write "thumbnail.5%" under the name "thumbnail-0.5%"
+    temporary_path = Path.join(directory, "thumbnail.#{String.replace(format, "%", "_")}")
     output_path |> Path.dirname() |> File.mkdir_p!()
     File.mkdir!(directory)
 
     try do
       Mogrify.save(image, path: temporary_path)
 
-      # Unlike File.cp/2, File.copy/2 keeps the permissions of an existing output file
-      case File.copy(temporary_path, output_path) do
-        {:ok, _} -> :ok
-        {:error, reason} -> {:error, {"could not write #{output_path}: #{:file.format_error(reason)}", 1}}
+      with :ok <- check_written_files(directory, Path.extname(temporary_path), output_path) do
+        Enum.reduce_while(files_to_copy(directory, temporary_path, output_path), :ok, fn {source, target}, :ok ->
+          case copy(source, target) do
+            :ok -> {:cont, :ok}
+            error -> {:halt, error}
+          end
+        end)
       end
     after
       File.rm_rf(directory)
+    end
+  end
+
+  # Reject a format such as HTML, because ImageMagick writes each image on the page to a separate file, and the page
+  # contains the temporary path of that file
+  defp check_written_files(directory, extension, output_path) do
+    extensions = directory |> File.ls!() |> Enum.map(&Path.extname/1) |> Enum.uniq() |> Enum.sort()
+
+    if extensions in [[], [extension]] do
+      :ok
+    else
+      {:error,
+       {"could not write #{output_path}: ImageMagick writes #{extension} output as several files " <>
+          "(#{Enum.join(extensions, ", ")}). Use an output path that contains no \"%\".", 1}}
+    end
+  end
+
+  # Return a list of {source, target} paths
+  defp files_to_copy(directory, temporary_path, output_path) do
+    case number_suffixes(directory) do
+      # Return the missing file, so that copying fails if ImageMagick wrote nothing
+      [] ->
+        [{temporary_path, output_path}]
+
+      # Drop the number of a single file, because ImageMagick 7 writes "thumbnail-0.gif" if the path of the temporary
+      # directory contains "%"
+      [suffix] ->
+        [{insert_suffix(temporary_path, suffix), output_path}]
+
+      # Keep the numbers, such as "my%20dog-0.jpg" for "thumbnail-0.jpg", because ImageMagick writes one file per
+      # frame if the format holds one image per file
+      suffixes ->
+        for suffix <- suffixes, do: {insert_suffix(temporary_path, suffix), insert_suffix(output_path, suffix)}
+    end
+  end
+
+  # Return a list such as ["-0", "-1"] for numbered files, with "" for a file without a number
+  defp number_suffixes(directory) do
+    for name <- File.ls!(directory),
+        [suffix] <- [Regex.run(~r/^thumbnail((?:-\d+)?)\./, name, capture: :all_but_first)],
+        do: suffix
+  end
+
+  defp insert_suffix(path, suffix), do: Path.rootname(path) <> suffix <> Path.extname(path)
+
+  defp copy(source, target) do
+    # Unlike File.cp/2, File.copy/2 keeps the permissions of an existing output file
+    case File.copy(source, target) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, {"could not write #{target}: #{:file.format_error(reason)}", 1}}
     end
   end
 
