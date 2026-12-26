@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.7.0 (2026-12-26)
+
+* Breaking changes
+  * `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4` now return an error when a file already exists at `:output_path`. They used to return `{:ok, path}` without writing anything. Pass `overwrite: true` to replace the file.
+  * `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4` now return an error when `:output_path` is a symlink whose target does not exist. They used to create the target. Pass `overwrite: true` to create it.
+  * `Thumbnex.create_thumbnail/3`, `Thumbnex.animated_gif_thumbnail/3` and `Thumbnex.ExtractFrame.single_frame/3` now return an error when the output path contains a pattern for a frame number, such as `thumb-%d.png`. They used to report success after writing to a different file name. `Thumbnex.ExtractFrame.single_frame/3` also rejects the `%20d` in `my%20dog.png`, because FFmpeg replaces that pattern too. Use `Thumbnex.ExtractFrame.multiple_frames/4` to write numbered files such as `frame-%d.png`.
+  * `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4` now return an error when `:output_path` is the input file. They used to return `{:ok, path}` without writing anything. The `:overwrite` option is ignored in this case because writing output directly to the input file can cause file corruption.
+  * `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4` now delete an empty/partial file at `:output_path` when the extraction fails. A file that existed before the call is not removed. Partial output can still remain in some cases: a URL as output path, the segments of an `.m3u8` playlist or `.mpd` manifest, the `.U` and `.V` files of a raw `.Y` image, a numbered output such as `frame-%d.png`, and an existing file or symlink replaced with `overwrite: true`.
+  * `Thumbnex.create_thumbnail/3` now applies `:format` regardless of the output path extension. `format: "png"` with `out.jpg` used to write a JPEG. Now it will write a PNG image into the provided `out.jpg` path.
+  * `Thumbnex.Animations.duration/1` now returns `{:ok, :no_duration}` for JPEG and TGA images. It used to return `{:ok, 0.04}`.
+  * `Thumbnex.animated_gif_thumbnail/3` and `Thumbnex.ExtractFrame.multiple_frames/4` now create a single-frame GIF from a JPEG or TGA image. They used to repeat the image `frame_count` times.
+
+* Enhancements
+  * Added an `:overwrite` option to `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4`. It defaults to `false`.
+  * Bump ffmpex dependency to 0.12.2.
+
+* Bugfixes
+  * Fixed `Thumbnex.create_thumbnail/3` and `Thumbnex.animated_gif_thumbnail/3` writing to a different file name when the output path looks like `my%20dog.png` or `my%20dog.gif`. This behavior varied depending on the ImageMagick version.
+  * Fixed `Thumbnex.ExtractFrame.single_frame/3` writing to a different file name when `:output_path` looks like `my%20big.png` or `100%%.png`. This happened with older FFmpeg versions such as 4.4.
+  * Fixed `Thumbnex.ExtractFrame.single_frame/3` and `Thumbnex.ExtractFrame.multiple_frames/4` returning an error for an `:output_path` such as `12:30.png` or `a:b.png`.
+  * Fixed temporary segment files being left behind when `Thumbnex.ExtractFrame.single_frame/3` or `Thumbnex.ExtractFrame.multiple_frames/4` fails with `output_ext: ".m3u8"`.
+  * Fixed issues with unexpected function return values (see Breaking changes).
+  * Fixed issues with unexpected output file names (see Breaking changes).
+  * Fixed issues with partial output left behind after a failure (see Breaking changes).
+  * Fixed issues with functions' behavior deviating from the functions' docs (see Breaking changes).
+
 ### 0.6.2 (2026-12-16)
 
 * Fixed `Thumbnex.Gifs.duration/1` to handle a path that starts with `-` or `+`.
